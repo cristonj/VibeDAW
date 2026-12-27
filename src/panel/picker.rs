@@ -12,6 +12,10 @@ fn capitalized(word: &str) -> String {
 }
 
 pub(crate) fn model_name(id: &str) -> String {
+    // Preserve the upstream service even when two OpenCode providers offer the same model.
+    if let Some((provider, model)) = id.split_once('/') {
+        return format!("{provider} / {model}");
+    }
     if let Some(id) = id.strip_prefix("claude-") {
         let mut parts = id.split('-');
         let name = capitalized(parts.next().unwrap_or_default());
@@ -37,6 +41,8 @@ pub(crate) fn model_name(id: &str) -> String {
     let mut name = match words.next() {
         Some("gpt") => "GPT".to_owned(),
         Some("gemini") => "Gemini".to_owned(),
+        Some("grok") => "Grok".to_owned(),
+        Some("muse") => "Muse".to_owned(),
         _ => return id.to_owned(),
     };
     for word in words {
@@ -67,7 +73,7 @@ pub(crate) struct PlanLeft {
     pub used: f32,
     pub resets: Option<i64>,
 }
-pub(crate) type Plans = [Option<PlanLeft>; 3];
+pub(crate) type Plans = [Option<PlanLeft>; Provider::COUNT];
 
 fn ink_for(used: f32) -> Color32 {
     match used {
@@ -302,7 +308,12 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
         a.remember();
     }
     if let Some(p) = sign_in {
-        a.sign_in(p);
+        if p.external() {
+            a.providers_wanted = Some(p);
+            ui.close();
+        } else {
+            a.sign_in(p);
+        }
     }
     if let Some((p, id)) = chosen {
         a.choose_model(p, &id);
@@ -322,7 +333,7 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
         )
         .clicked()
     {
-        a.providers_wanted = true;
+        a.providers_wanted = Some(a.provider);
         ui.close();
     }
 }
@@ -349,7 +360,14 @@ fn heading(ui: &mut Ui, a: &Producer, p: Provider, plan: Option<&PlanLeft>) -> b
                 Standing::Checking => {
                     ui.spinner();
                 }
-                _ => sign_in = ui.add(InkButton::new("Sign in").small()).clicked(),
+                _ => {
+                    sign_in = ui
+                        .add(
+                            InkButton::new(if p.external() { "Set up…" } else { "Sign in" })
+                                .small(),
+                        )
+                        .clicked()
+                }
             }
         });
     });
@@ -381,7 +399,8 @@ fn model_row(
         painter.circle_filled(face.left_center() + vec2(9., 0.), 3., ACCENT);
     }
     let mut job = LayoutJob::simple_singleline(name, FontId::proportional(13.), FG);
-    job.wrap = TextWrapping::truncate_at_width((r.width() - 100.).max(60.));
+    let inset = if audio { 100. } else { 52. };
+    job.wrap = TextWrapping::truncate_at_width((r.width() - inset).max(60.));
     let g = painter.layout_job(job);
     painter.galley(
         ink_origin(&g, face.left_center() + vec2(20., 0.), Align::Min),
@@ -471,12 +490,18 @@ fn one_menu_holds_every_providers_models() {
         ..Default::default()
     };
     a.accounts[slot(Provider::Claude)] = Some(account(&["claude-opus-5-6", "claude-haiku-5-5"]));
+    a.accounts[slot(Provider::OpenCode)] = Some(account(&["alpha/muse-test", "beta/muse-test"]));
     a.prefs.favorites = vec![(Provider::Claude, "claude-haiku-5-5".into())];
     let groups = entries(&a, "");
     assert_eq!(groups[0].1[0].1, "claude-haiku-5-5");
     assert_eq!(groups[1].1.len(), 2);
     assert!(groups[2].1.is_empty(), "Google is not connected");
     assert_eq!(groups[3].1.len(), 1, "A starred model is listed once");
+    let matches = entries(&a, "opencode beta muse");
+    assert_eq!(
+        matches[4].1,
+        [(Provider::OpenCode, "beta/muse-test".into(), false)]
+    );
     let found = entries(&a, "claude opus");
     assert_eq!(found.iter().map(|g| g.1.len()).sum::<usize>(), 1);
     // Another thread keeps its own model while this one moves on.

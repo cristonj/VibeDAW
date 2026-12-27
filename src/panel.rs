@@ -68,7 +68,7 @@ pub struct Producer {
     pub(crate) listening: listen::Listening,
     provider: Provider,
     connection: Option<Connected>,
-    accounts: [Option<Connected>; 3],
+    accounts: [Option<Connected>; Provider::COUNT],
     job: Option<Job>,
     #[cfg(test)]
     fixture: Option<thread_tests::Requests>,
@@ -122,7 +122,7 @@ pub struct Producer {
     failed_prompt: Option<String>,
     demo_reply: bool,
     /// Someone asked for the Providers page.
-    pub(crate) providers_wanted: bool,
+    pub(crate) providers_wanted: Option<Provider>,
     /// The model menu is open and shows what is left of each plan.
     plans_wanted: bool,
     /// A reply finished or needs an answer while nobody was looking.
@@ -817,7 +817,7 @@ fn request_error(ui: &mut Ui, a: &mut Producer) {
             }
         }
         if a.connection.is_none() && ui.ink_button("Open Providers…").clicked() {
-            a.providers_wanted = true;
+            a.providers_wanted = Some(a.provider);
         }
     }
 }

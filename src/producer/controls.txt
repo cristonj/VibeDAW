@@ -440,11 +440,16 @@ settings_producer
 	Show things on screen
 	Skills folder
 settings_providers
+	Connect
 	Refresh
+	Setup guide
 	Sign in
 	Use Anthropic
 	Use Google
+	Use Meta
 	Use OpenAI
+	Use OpenCode
+	Use xAI
 settings_usage
 	All time
 settings_files

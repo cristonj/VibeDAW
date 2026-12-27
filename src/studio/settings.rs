@@ -282,7 +282,7 @@ impl Studio {
     }
 
     pub(super) fn settings_window(&mut self, ctx: &Context) {
-        if std::mem::take(&mut self.producer.providers_wanted) {
+        if self.producer.providers_wanted.is_some() {
             self.settings_open = true;
             self.book.page = Page::Providers;
         }

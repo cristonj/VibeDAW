@@ -163,6 +163,24 @@ fn providers_show_plans_and_change_from_their_own_cards() {
 }
 
 #[test]
+fn setup_reveals_each_external_client_even_in_a_short_window() {
+    let mut d = Desk::new(vec2(740., 620.));
+    d.ctx.style_mut(|s| s.animation_time = 0.);
+    for p in [Provider::OpenCode, Provider::Grok, Provider::Muse] {
+        d.s.producer.providers_wanted = Some(p);
+        for _ in 0..30 {
+            d.tick(vec![]);
+        }
+        let out = d.tick(vec![]);
+        assert!(find(&out, p.title()).is_some(), "Missing {p:?}");
+        assert!(find(&out, "Refresh models").is_some());
+        d.s.producer.leave(p);
+        let out = d.tick(vec![]);
+        assert!(find(&out, "Connect").is_some());
+    }
+}
+
+#[test]
 fn usage_adds_up_and_filters_by_time() {
     let mut d = Desk::new(vec2(1100., 900.));
     let tokens = |d: &mut Desk| {

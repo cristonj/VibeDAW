@@ -94,7 +94,7 @@ impl ClientUpdate {
 #[derive(Default)]
 struct Shared {
     app: AppUpdate,
-    clients: [ClientUpdate; 3],
+    clients: [ClientUpdate; Provider::COUNT],
     package: Option<Package>,
     /// Why the system's installer did not open.
     trouble: Option<String>,
@@ -219,6 +219,18 @@ impl Updates {
             ClientUpdate::Installed {
                 version: "2.1.355".into(),
                 latest: Some("2.1.355".into()),
+            },
+            ClientUpdate::Installed {
+                version: "2.2.7".into(),
+                latest: None,
+            },
+            ClientUpdate::Installed {
+                version: "1.0.100".into(),
+                latest: None,
+            },
+            ClientUpdate::Installed {
+                version: "1.5.5".into(),
+                latest: None,
             },
         ];
     }
@@ -356,6 +368,9 @@ impl Updates {
 
     /// Update one client and report the version it ends on.
     pub fn update_client(&self, ctx: &Context, provider: Provider) {
+        if provider.external() {
+            return;
+        }
         let Some(client) = Client::find(provider) else {
             return;
         };
@@ -720,9 +735,9 @@ impl Client {
         let out = quiet(&self.exe).arg("--version").output()?;
         let text = String::from_utf8_lossy(&out.stdout);
         text.split_whitespace()
-            .rev()
-            .find(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
-            .map(|v| v.trim_start_matches('v').to_owned())
+            .map(|v| v.trim_start_matches('v'))
+            .find(|word| word.contains('.') && word.starts_with(|c: char| c.is_ascii_digit()))
+            .map(str::to_owned)
             .context("Could not read the client version")
     }
 
@@ -808,7 +823,7 @@ fn package(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::OpenAI => Some("@openai/codex"),
         Provider::Claude => Some("@anthropic-ai/claude-code"),
-        Provider::Google => None,
+        Provider::Google | Provider::OpenCode | Provider::Grok | Provider::Muse => None,
     }
 }
 

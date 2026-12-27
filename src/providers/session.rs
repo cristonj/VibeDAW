@@ -42,18 +42,18 @@ struct Pool {
     ready: Vec<Session>,
     opening: Vec<Kind>,
     /// Counts how often each provider was closed, so one still opening then is not kept.
-    closed: [usize; 3],
+    closed: [usize; Provider::COUNT],
 }
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     ready: vec![],
     opening: vec![],
-    closed: [0; 3],
+    closed: [0; Provider::COUNT],
 });
 static OPENED: Condvar = Condvar::new();
 
 /// Opens a conversation in the background unless one already fits the next message.
 pub fn warm(provider: Provider, web: bool, next: Option<Conversation>) {
-    if provider == Provider::Claude {
+    if provider == Provider::Claude || provider.external() {
         return;
     }
     let kind = (provider, web);
@@ -99,6 +99,11 @@ pub(super) fn send(
     expected: Option<&Connected>,
     options: Options,
 ) -> Result<Output> {
+    // An OpenCode model can route to a different service. Never carry client state
+    // between these requests. Cue supplies the same recent chat as for Claude.
+    if provider.external() {
+        return Session::open((provider, false), shared)?.turn(request, expected, options);
+    }
     if provider == Provider::Claude {
         return claude::send(shared, request, expected, options);
     }
@@ -141,6 +146,7 @@ impl Session {
         let rpc = Rpc::configured(provider, shared, web)?;
         match provider {
             Provider::Claude => bail!("Claude Code starts per request"),
+            Provider::OpenCode | Provider::Grok | Provider::Muse => external::open(rpc, provider),
             Provider::OpenAI => codex::open(rpc, web),
             Provider::Google => google::open(rpc, web, google::saved_personal_login),
         }
@@ -156,6 +162,9 @@ impl Session {
             seen: None,
             used: Instant::now(),
         }
+    }
+    pub fn provider(&self) -> Provider {
+        self.kind.0
     }
     /// True until the first message, which carries the instructions.
     pub fn is_new(&self) -> bool {
@@ -231,6 +240,9 @@ impl Session {
         options: Options,
     ) -> Result<Output> {
         match self.kind.0 {
+            Provider::OpenCode | Provider::Grok | Provider::Muse => {
+                external::turn(self, request, expected, options)
+            }
             Provider::Claude => claude::turn(self, request, options),
             Provider::OpenAI => codex::turn(self, request, expected, options),
             Provider::Google => google::turn(

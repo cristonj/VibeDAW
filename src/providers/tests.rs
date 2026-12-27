@@ -129,7 +129,15 @@ fn scripted_client() {
                 turns += 1;
                 let mut vibe = tools::tests::Peer::from_config(&tools);
                 let answer = use_tools(&case, &mut vibe);
-                if case.starts_with("google") {
+                if case.starts_with("external-") || case.starts_with("google") {
+                    if case.starts_with("external-") {
+                        let text = params["prompt"][0]["text"].as_str().unwrap();
+                        assert!(text.contains("Musician and session data"));
+                        assert_eq!(params["prompt"].as_array().unwrap().len(), 1);
+                        if !case.contains("muse") {
+                            assert_eq!(model, "second/test");
+                        }
+                    }
                     assert_eq!(params["sessionId"], "demo");
                     for update in [
                         json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reading the verse"}}),
@@ -251,6 +259,21 @@ fn scripted_client() {
                 "{}",
                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Authentication required"}})
             ),
+            "session/new" if case.starts_with("external-") => {
+                tools = params["mcpServers"][0].clone();
+                assert_eq!(tools.is_null(), !case.contains("tools"));
+                model = "first/test".into();
+                reply(json!({"sessionId":"demo", "configOptions":external_options(&case,&model)}))
+            }
+            "session/set_config_option" if case.starts_with("external-") => {
+                assert_eq!(params["configId"], "model");
+                let value = &params["value"];
+                assert_eq!(value, "second/test");
+                if !case.contains("stale") {
+                    model = value.as_str().unwrap().into();
+                }
+                reply(json!({"configOptions":external_options(&case,&model)}))
+            }
             "session/new" => {
                 assert_eq!(authenticated, case.starts_with("google-connect"));
                 tools = params["mcpServers"][0].clone();
@@ -354,6 +377,93 @@ fn scripted_client() {
         }
     }
 }
+fn external_options(case: &str, model: &str) -> Value {
+    if case.contains("muse") {
+        return json!([{"id":"mode","type":"select","currentValue":"promptUnmatched"}]);
+    }
+    let mode = if case.contains("override") {
+        "build"
+    } else {
+        "cue"
+    };
+    json!([
+        {"id":"mode","type":"select","currentValue":mode},
+        {"id":"model","type":"select","currentValue":model,"options":[
+            {"options":[{"value":"first/test"},{"value":"first/test"}]},
+            {"options":[{"value":"second/test"},{"value":""}]}
+        ]}
+    ])
+}
+
+#[test]
+fn external_clients_discover_without_a_song_and_edit_only_after_selection() -> Result<()> {
+    for (provider, name) in [
+        (Provider::OpenCode, "opencode"),
+        (Provider::Grok, "grok"),
+        (Provider::Muse, "muse"),
+    ] {
+        let mut rpc = fixture(&format!("external-{name}"))?;
+        let mut c = external::connect(&mut rpc, provider)?;
+        assert!(!rpc.shared.submitted.load(SeqCst));
+        assert!(!c.audio);
+        if provider == Provider::Muse {
+            assert_eq!(c.model, "default");
+        } else {
+            assert_eq!(c.models.len(), 2);
+            assert!(c.select_model("second/test"));
+        }
+        let mut s = external::open(fixture(&format!("external-{name}-tools"))?, provider)?;
+        let Output::Reply(p) =
+            external::turn(&mut s, request(false), Some(&c), Options::default())?
+        else {
+            panic!()
+        };
+        assert_eq!(p.message, "Done");
+        assert_eq!(p.changes.len(), 1);
+        assert_eq!(p.actions.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn opencode_rejects_wrong_agent_stale_model_or_mix_before_submission() -> Result<()> {
+    let p = Provider::OpenCode;
+    assert!(external::connect(&mut fixture("external-override")?, p).is_err());
+    for (model, mix) in [
+        ("second/test", false),
+        ("missing/test", false),
+        ("first/test", true),
+    ] {
+        let mut s = external::open(fixture("external-stale-tools")?, p)?;
+        let c = choice(model, None);
+        assert!(external::turn(&mut s, request(mix), Some(&c), Options::default()).is_err());
+        assert!(!s.rpc.shared.submitted.load(SeqCst));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "opens installed client sessions without sending a song or prompt"]
+fn external_client_handshakes() -> Result<()> {
+    for p in [Provider::OpenCode, Provider::Grok, Provider::Muse] {
+        if p.executable().is_none() {
+            continue;
+        }
+        let shared = Arc::<Shared>::default();
+        let mut rpc = Rpc::configured(p, shared.clone(), false)?;
+        match resumed(connect(&mut rpc, p, false))? {
+            Output::Connected(c) => {
+                assert!(c.models.iter().any(|(id, _)| id == &c.model));
+                println!("{p:?} offered {} models", c.models.len());
+            }
+            Output::SignedOut => println!("{p:?} requires sign-in"),
+            Output::Reply(_) => panic!("Unexpected reply during setup"),
+        }
+        assert!(!shared.submitted.load(SeqCst));
+    }
+    Ok(())
+}
+
 fn google_options(model: &str, effort: &str) -> Value {
     let mut options = json!([{
         "id":"model","category":"model","type":"select","currentValue":model,

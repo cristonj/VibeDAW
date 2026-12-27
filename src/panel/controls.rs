@@ -395,8 +395,8 @@ fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool, selection: &Cont
         }
         let steer = a.can_steer();
         if steer {
-            let hint = if a.provider == Provider::Google {
-                "Enter · Interrupts Gemini and continues on the same draft. This uses another prompt."
+            let hint = if a.provider == Provider::Google || a.provider.external() {
+                "Enter · Interrupts the provider and continues on the same draft. This uses another prompt."
             } else {
                 "Enter · Cue reads this while it works and adjusts the same reply."
             };

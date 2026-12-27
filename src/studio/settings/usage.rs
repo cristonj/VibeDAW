@@ -74,6 +74,9 @@ fn hue(p: Provider) -> Color32 {
         Provider::OpenAI => Color32::from_rgb(57, 135, 229),
         Provider::Google => Color32::from_rgb(210, 112, 31),
         Provider::Claude => VIOLET,
+        Provider::OpenCode => MINT,
+        Provider::Grok => Color32::from_rgb(138, 171, 196),
+        Provider::Muse => PINK,
     }
 }
 fn time_spent(seconds: u64) -> String {
@@ -223,10 +226,10 @@ impl Studio {
 fn bars(ui: &mut Ui, ledger: &Ledger, today: Date, days: u16) {
     let n = usize::from(days);
     let date = |i: usize| today - time::Duration::days((n - 1 - i) as i64);
-    let stacks: Vec<[Spent; 3]> = (0..n)
+    let stacks: Vec<[Spent; Provider::COUNT]> = (0..n)
         .map(|i| Provider::ALL.map(|p| ledger.on(date(i), p)))
         .collect();
-    let total = |s: &[Spent; 3]| s.iter().map(Spent::tokens).sum::<u64>();
+    let total = |s: &[Spent; Provider::COUNT]| s.iter().map(Spent::tokens).sum::<u64>();
     let most = stacks.iter().map(total).max().unwrap_or(0).max(1);
     let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 138.), Sense::hover());
     let plot = Rect::from_min_max(rect.min + vec2(44., 8.), rect.max - vec2(2., 20.));

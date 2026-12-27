@@ -22,7 +22,9 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod acp;
 mod claude;
+mod external;
 mod google;
 pub mod ledger;
 mod report;
@@ -43,6 +45,9 @@ pub enum Provider {
     OpenAI,
     Google,
     Claude,
+    OpenCode,
+    Grok,
+    Muse,
 }
 // Settings and archived chats before Claude used a boolean named "google".
 impl<'de> serde::Deserialize<'de> for Provider {
@@ -59,12 +64,27 @@ impl<'de> serde::Deserialize<'de> for Provider {
     }
 }
 impl Provider {
-    pub const ALL: [Self; 3] = [Self::OpenAI, Self::Google, Self::Claude];
+    pub const ALL: [Self; 6] = [
+        Self::OpenAI,
+        Self::Google,
+        Self::Claude,
+        Self::OpenCode,
+        Self::Grok,
+        Self::Muse,
+    ];
+    pub const COUNT: usize = Self::ALL.len();
+    /// These clients manage sign-in and updates outside Vibe.
+    pub fn external(self) -> bool {
+        matches!(self, Self::OpenCode | Self::Grok | Self::Muse)
+    }
     pub fn title(self) -> &'static str {
         match self {
             Self::OpenAI => "OpenAI · Codex",
             Self::Google => "Google · Antigravity",
             Self::Claude => "Anthropic · Claude Code",
+            Self::OpenCode => "OpenCode",
+            Self::Grok => "xAI · Grok",
+            Self::Muse => "Meta · Muse Code",
         }
     }
     pub fn install(self) -> &'static str {
@@ -72,6 +92,9 @@ impl Provider {
             Self::OpenAI => "https://developers.openai.com/codex/cli/",
             Self::Google => "https://antigravity.google/docs/cli/",
             Self::Claude => "https://code.claude.com/docs/en/setup",
+            Self::OpenCode => "https://opencode.ai/docs/",
+            Self::Grok => "https://github.com/xai-org/grok-build",
+            Self::Muse => "https://dev.meta.ai/docs/muse-code",
         }
     }
     /// Where the provider shows the plan and what it costs.
@@ -79,7 +102,7 @@ impl Provider {
         match self {
             Self::OpenAI => Some("https://chatgpt.com/codex/settings/usage"),
             Self::Claude => Some("https://claude.ai/settings/usage"),
-            Self::Google => None,
+            Self::Google | Self::OpenCode | Self::Grok | Self::Muse => None,
         }
     }
     /// Where the official installer puts the client.
@@ -88,13 +111,24 @@ impl Provider {
         if self == Self::Google {
             return Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("agy/bin"));
         }
-        Some(env::home_dir()?.join(".local/bin"))
+        #[cfg(windows)]
+        if self == Self::Muse {
+            return Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("Programs/muse"));
+        }
+        Some(env::home_dir()?.join(match self {
+            Self::OpenCode => ".opencode/bin",
+            Self::Grok => ".grok/bin",
+            _ => ".local/bin",
+        }))
     }
     pub fn executable(self) -> Option<PathBuf> {
         let name = match self {
             Self::OpenAI => "codex",
             Self::Google => "agy",
             Self::Claude => "claude",
+            Self::OpenCode => "opencode",
+            Self::Grok => "grok",
+            Self::Muse => "muse",
         };
         let exe = format!("{name}{}", env::consts::EXE_SUFFIX);
         let mut candidates = vec![];
@@ -116,11 +150,36 @@ impl Provider {
         {
             dirs.push(dir);
         }
+        #[cfg(windows)]
+        if self == Self::Muse {
+            dirs.extend(env::var_os("MUSE_INSTALL_DIR").map(PathBuf::from));
+        }
         for dir in dirs {
             candidates.push(dir.join(&exe));
             // npm's Windows shim is a shell script. Launch the official native binary directly.
             #[cfg(windows)]
-            if self == Self::OpenAI {
+            if self == Self::Muse {
+                // The official Windows launcher records the version next to its native binary.
+                if let Ok(version) = fs::read_to_string(dir.join(".muse-version")) {
+                    let v = version.trim();
+                    if !v.is_empty()
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                    {
+                        candidates.push(dir.join(format!("muse-bin-{v}.exe")));
+                    }
+                }
+            } else if self == Self::OpenCode {
+                let arch = if cfg!(target_arch = "aarch64") {
+                    "arm64"
+                } else {
+                    "x64"
+                };
+                for base in ["node_modules/opencode-ai/node_modules", "node_modules"] {
+                    candidates
+                        .push(dir.join(format!("{base}/opencode-windows-{arch}/bin/opencode.exe")));
+                }
+            } else if self == Self::OpenAI {
                 let (arch, triplet) = if cfg!(target_arch = "aarch64") {
                     ("arm64", "aarch64")
                 } else {
@@ -134,6 +193,15 @@ impl Provider {
                     candidates.push(vendor.join("codex/codex.exe"));
                 }
             }
+        }
+        #[cfg(windows)]
+        if self == Self::OpenCode
+            && let Some(local) = env::var_os("LOCALAPPDATA")
+        {
+            candidates.push(
+                PathBuf::from(local)
+                    .join("Programs/ai.opencode.desktop/resources/opencode-cli.exe"),
+            );
         }
         candidates.into_iter().find(|p| executable_file(p))
     }
@@ -215,6 +283,19 @@ pub struct Connected {
     pub audio: bool,
 }
 impl Connected {
+    /// A missing OpenCode model can mean the default now belongs to another service.
+    /// Keep the saved destination visible and let the pre-send check block it until
+    /// the musician explicitly picks a replacement.
+    pub fn restore_model(&mut self, provider: Provider, model: &str) -> bool {
+        if self.select_model(model) {
+            return true;
+        }
+        if provider == Provider::OpenCode {
+            self.model = model.to_owned();
+            self.effort = None;
+        }
+        false
+    }
     /// Returns false, changing nothing, when the model was not advertised.
     pub fn select_model(&mut self, model: &str) -> bool {
         if model == self.model {
@@ -396,6 +477,9 @@ impl Job {
     /// Signs out with the provider's own client.
     pub fn sign_out(provider: Provider) -> Self {
         leave(provider);
+        if provider.external() {
+            return Self::spawn(|_| Ok(Output::SignedOut));
+        }
         if provider == Provider::OpenAI {
             return Self::spawn(|shared| {
                 let mut rpc = Rpc::configured(Provider::OpenAI, shared, false)?;
@@ -437,6 +521,7 @@ impl Job {
 fn connect(rpc: &mut Rpc, provider: Provider, interactive: bool) -> Result<Output> {
     match provider {
         Provider::Claude => claude::connect(),
+        Provider::OpenCode | Provider::Grok | Provider::Muse => external::connect(rpc, provider),
         Provider::OpenAI => codex::connect(rpc, interactive),
         Provider::Google => google::connect(rpc, interactive, google::saved_personal_login),
     }

@@ -27,8 +27,8 @@ impl Plan {
 }
 #[derive(Default)]
 pub(super) struct Asked {
-    plans: Arc<Mutex<[Plan; 3]>>,
-    at: [Option<Instant>; 3],
+    plans: Arc<Mutex<[Plan; Provider::COUNT]>>,
+    at: [Option<Instant>; Provider::COUNT],
     /// Waiting for a second click before signing a client out everywhere.
     leaving: Option<Provider>,
 }
@@ -95,6 +95,9 @@ impl Asked {
                 limits: limits(0.79, 0.35),
                 ..Default::default()
             }),
+            Plan::Unknown,
+            Plan::Unknown,
+            Plan::Unknown,
         ];
     }
 }
@@ -104,6 +107,9 @@ pub(super) fn short(p: Provider) -> &'static str {
         Provider::OpenAI => "Codex",
         Provider::Google => "Antigravity",
         Provider::Claude => "Claude Code",
+        Provider::OpenCode => "OpenCode",
+        Provider::Grok => "Grok",
+        Provider::Muse => "Muse Code",
     }
 }
 /// "1.2M", easy to compare at a glance.
@@ -219,13 +225,13 @@ impl Studio {
         }
         for p in Provider::ALL {
             // Ask only where someone is signed in and wants Vibe to look.
-            if self.producer.account(p).standing == Standing::Connected {
+            if !p.external() && self.producer.account(p).standing == Standing::Connected {
                 self.book.providers.ask(ctx, p);
             }
         }
     }
     /// The tightest limit of each plan, as last read.
-    pub(crate) fn plans(&self) -> [Option<crate::panel::PlanLeft>; 3] {
+    pub(crate) fn plans(&self) -> [Option<crate::panel::PlanLeft>; Provider::COUNT] {
         Provider::ALL.map(|p| {
             let report = self.book.providers.report(p)?;
             let limit = report
@@ -256,7 +262,7 @@ impl Studio {
             ui.label(title("Providers", 15.));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.ink_button("Refresh").clicked() {
-                    self.book.providers.at = [None; 3];
+                    self.book.providers.at = [None; Provider::COUNT];
                     self.updates.read_clients(&ctx);
                 }
                 let locked = newer.iter().any(|p| self.working_on(*p) > 0);
@@ -274,11 +280,15 @@ impl Studio {
         });
         label(
             ui,
-            "Every provider you connect works at the same time. Pick a model where you type, and give each thread its own. Vibe uses each provider’s own app and never sees your password.",
+            "Connect as many providers as you like. Choose a model for each thread in Cue. Sign-in stays in the provider’s app.",
         );
         ui.add_space(4.);
+        let reveal = self.producer.providers_wanted.take();
         for p in Provider::ALL {
-            ui.push_id(p, |ui| self.provider_card(ui, p));
+            let card = ui.push_id(p, |ui| self.provider_card(ui, p));
+            if reveal == Some(p) {
+                card.response.scroll_to_me(Some(Align::Center));
+            }
             ui.add_space(4.);
         }
     }
@@ -316,6 +326,8 @@ impl Studio {
                         ui.add_enabled(!locked, switch(&mut on, "", MINT))
                             .on_hover_text(if was {
                                 format!("Turn off in Vibe. {} stays signed in.", short(p))
+                            } else if p.external() {
+                                format!("Load models from {}.", short(p))
                             } else {
                                 "Turn on. Signs in with the provider if you haven’t yet.".into()
                             })
@@ -371,6 +383,8 @@ impl Studio {
                 let link = |ui: &mut Ui| {
                     if let Some(url) = p.usage() {
                         ui.hyperlink_to(RichText::new("Plan and billing").size(12.5), url);
+                    } else if p.external() {
+                        ui.hyperlink_to(RichText::new("Setup guide").size(12.5), p.install());
                     }
                 };
                 ui.horizontal(|ui| {
@@ -379,6 +393,15 @@ impl Studio {
                         return;
                     }
                     match account.standing {
+                        Standing::Connected if p.external() => {
+                            if ui
+                                .add_enabled(!locked, InkButton::new("Refresh models"))
+                                .on_disabled_hover_text(BUSY)
+                                .clicked()
+                            {
+                                self.producer.sign_in(p);
+                            }
+                        }
                         Standing::Connected => {
                             if self.book.providers.leaving == Some(p) {
                                 if ui.ink_button("Sign out everywhere").clicked() {
@@ -411,9 +434,20 @@ impl Studio {
                         }
                         Standing::SignedOut | Standing::Disconnected => {
                             if ui
-                                .add_enabled(!locked, InkButton::new("Sign in"))
+                                .add_enabled(
+                                    !locked,
+                                    InkButton::new(if p.external() {
+                                        "Connect"
+                                    } else {
+                                        "Sign in"
+                                    }),
+                                )
                                 .on_disabled_hover_text(BUSY)
-                                .on_hover_text("Signs in with the provider if you haven’t yet.")
+                                .on_hover_text(if p.external() {
+                                    "Read the models available in the client."
+                                } else {
+                                    "Signs in with the provider if you haven’t yet."
+                                })
                                 .clicked()
                             {
                                 self.producer.sign_in(p);
@@ -442,6 +476,25 @@ impl Studio {
     ) {
         if let Some(problem) = &account.problem {
             ui.add(Label::new(RichText::new(problem).size(12.).color(AMBER)).wrap());
+            if !p.external() {
+                return;
+            }
+        }
+        if p.external() {
+            let line = match account.standing {
+                Standing::Checking => "Checking available models…",
+                Standing::Connected if p == Provider::OpenCode => {
+                    "The provider shown before the slash handles your request and billing."
+                }
+                Standing::Connected => "Connected · Uses song details and audio measurements.",
+                _ => match p {
+                    Provider::OpenCode => "Use /connect in OpenCode 2, then load your models here.",
+                    Provider::Grok => "Sign in to Grok Build with grok login in a terminal.",
+                    Provider::Muse => "Sign in to Muse Code with muse login in a terminal.",
+                    _ => unreachable!(),
+                },
+            };
+            label(ui, line);
             return;
         }
         if missing {
@@ -486,6 +539,9 @@ impl Studio {
     fn client_button(&mut self, ui: &mut Ui, p: Provider, locked: bool) {
         let ctx = ui.ctx().clone();
         let state = self.updates.client(p);
+        if p.external() && !matches!(state, ClientUpdate::Missing | ClientUpdate::Unknown) {
+            return;
+        }
         let quiet = |ui: &mut Ui, text: &str| {
             ui.label(RichText::new(text).size(12.5).color(MINT));
         };

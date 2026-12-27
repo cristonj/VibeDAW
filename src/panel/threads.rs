@@ -98,7 +98,7 @@ impl Producer {
         if let Some(c) = &mut self.connection
             && let Some((model, effort)) = self.restored_model.take()
         {
-            if !c.select_model(&model)
+            if !c.restore_model(self.provider, &model)
                 || effort
                     .as_ref()
                     .is_some_and(|e| !c.available_efforts().contains(e))
