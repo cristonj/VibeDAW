@@ -48,6 +48,8 @@ pub(in crate::editor) fn fields(ui: &mut Ui, e: &mut Expression) {
     }
     let name = format!("{:?}", e.articulation);
     let choices = |ui: &mut Ui| {
+        // Let the longest articulation set the popup width, even from "Normal".
+        ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
         for (art, _) in ARTS {
             if ui
                 .ink_selectable_value(&mut e.articulation, art, format!("{art:?}"))

@@ -240,6 +240,64 @@ fn spell(n: u8, flats: bool) -> String {
     format!("{}{}", note_name(n, flats), n as i16 / 12 - 1)
 }
 
+/// Steps above the root, fullest first. The last ones leave out the fifth.
+const KINDS: &[(&str, &[u8])] = &[
+    ("", &[0, 4, 7]),
+    ("m", &[0, 3, 7]),
+    ("5", &[0, 7]),
+    ("7", &[0, 4, 7, 10]),
+    ("maj7", &[0, 4, 7, 11]),
+    ("m7", &[0, 3, 7, 10]),
+    ("sus4", &[0, 5, 7]),
+    ("sus2", &[0, 2, 7]),
+    ("dim", &[0, 3, 6]),
+    ("aug", &[0, 4, 8]),
+    ("6", &[0, 4, 7, 9]),
+    ("m6", &[0, 3, 7, 9]),
+    ("add9", &[0, 2, 4, 7]),
+    ("m(add9)", &[0, 2, 3, 7]),
+    ("9", &[0, 2, 4, 7, 10]),
+    ("maj9", &[0, 2, 4, 7, 11]),
+    ("m9", &[0, 2, 3, 7, 10]),
+    ("7sus4", &[0, 5, 7, 10]),
+    ("m7b5", &[0, 3, 6, 10]),
+    ("dim7", &[0, 3, 6, 9]),
+    ("m(maj7)", &[0, 3, 7, 11]),
+    ("7", &[0, 4, 10]),
+    ("maj7", &[0, 4, 11]),
+    ("m7", &[0, 3, 10]),
+    ("9", &[0, 2, 4, 10]),
+    ("maj9", &[0, 2, 4, 11]),
+    ("m9", &[0, 2, 3, 10]),
+];
+/// The usual name for these notes, lowest first. None rather than a guess.
+pub(crate) fn chord_name(midi: &[u8], flats: bool) -> Option<String> {
+    if midi.len() < 2 {
+        return None;
+    }
+    let set = |root: u8| {
+        midi.iter()
+            .fold(0_u16, |s, m| s | 1 << ((m + 12 - root) % 12))
+    };
+    let kind = |root: u8| {
+        let have = set(root);
+        let same = |steps: &[u8]| steps.iter().fold(0_u16, |s, i| s | 1 << i) == have;
+        KINDS.iter().position(|k| same(k.1))
+    };
+    let bass = midi.first()? % 12;
+    let letter = |pc| note_name(pc, flats);
+    // The lowest note is the root unless only another one explains the rest.
+    if let Some(k) = kind(bass) {
+        return Some(format!("{}{}", letter(bass), KINDS[k].0));
+    }
+    let (k, root) = midi
+        .iter()
+        .map(|m| m % 12)
+        .filter_map(|root| Some((kind(root)?, root)))
+        .min()?;
+    Some(format!("{}{}/{}", letter(root), KINDS[k].0, letter(bass)))
+}
+
 #[test]
 fn notes_are_spelled_by_their_key() {
     assert_eq!(pitch_name_in(63, "F minor"), "Eb4");
