@@ -760,6 +760,10 @@ impl Studio {
         }
     }
 }
+/// Where something this large goes so that all of it shows, or at least its start.
+fn keep_inside(safe: Rect, at: Pos2, size: Vec2) -> Pos2 {
+    at.clamp(safe.min, (safe.max - size).max(safe.min))
+}
 
 /// A short label beside a highlight, inside the window, off the others and over
 /// as little of what is around it as it can.
@@ -782,13 +786,7 @@ fn tag(
         pos2(r.left() - 11. - size.x, r.center().y - size.y / 2.),
     ];
     let safe = screen.shrink(6.);
-    let place = |at: Pos2| {
-        let x =
-            at.x.clamp(safe.left(), (safe.right() - size.x).max(safe.left()));
-        let y =
-            at.y.clamp(safe.top(), (safe.bottom() - size.y).max(safe.top()));
-        Rect::from_min_size(pos2(x, y), size)
-    };
+    let place = |at| Rect::from_min_size(keep_inside(safe, at, size), size);
     let free = |b: &Rect| !taken.iter().any(|t| t.expand(4.).intersects(*b));
     let boxed = beside.map(place);
     let side = *side.get_or_insert_with(|| {

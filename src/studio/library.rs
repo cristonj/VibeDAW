@@ -614,6 +614,18 @@ struct Fetch {
     result: Receiver<Result<Loaded>>,
 }
 
+/// The first clip that plays each recording names it. Empty if none does.
+pub(super) fn take_names(p: &Project) -> Vec<String> {
+    let mut names = vec![String::new(); p.samples.len()];
+    for c in p.tracks.iter().flat_map(|t| &t.clips) {
+        if let Some(name) = c.sample.and_then(|j| names.get_mut(j))
+            && name.is_empty()
+        {
+            name.clone_from(&c.name);
+        }
+    }
+    names
+}
 impl Library {
     pub(super) fn previewing(&self) -> bool {
         self.preview.as_ref().is_some_and(|p| p.playing)
@@ -708,20 +720,12 @@ impl Library {
         });
     }
     fn build(&mut self, p: &Project, recent: &[PathBuf], titles: impl Fn(&Path) -> String) {
-        let mut takes = vec![String::new(); p.samples.len()];
-        for c in p.tracks.iter().flat_map(|t| &t.clips) {
-            if let Some(name) = c.sample.and_then(|i| takes.get_mut(i))
-                && name.is_empty()
-            {
-                name.clone_from(&c.name);
-            }
-        }
         let plugs = plugins::approved();
         let known = |e: &Arc<plugins::Entry>| (e.uid.clone(), e.programs.as_ref().map(Vec::len));
         let key = (
             self.query.trim().to_lowercase(),
             self.stamp,
-            takes,
+            take_names(p),
             recent.to_vec(),
             plugs.iter().map(known).collect::<Vec<_>>(),
             self.phrases.read(p),
@@ -2087,8 +2091,7 @@ mod tests {
 
     #[test]
     fn a_dropped_loop_takes_the_song_tempo_and_a_free_track() {
-        let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx));
+        let mut s = testkit::studio(&Context::default());
         let tracks = s.project.tracks.len();
         let sample = Arc::new(beat_loop(100., 8));
         let at = |beat, track| Place { beat, track };
@@ -2109,7 +2112,7 @@ mod tests {
     #[test]
     fn patterns_go_in_from_the_browser_and_stay_after_their_clips() {
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut s = testkit::studio(&ctx);
         s.library.unfolded.insert("Patterns".into());
         let clips = |s: &Studio| -> usize { s.project.tracks.iter().map(|t| t.clips.len()).sum() };
         let shown = |s: &mut Studio| -> Vec<(String, String, Item)> {
@@ -2187,8 +2190,7 @@ mod tests {
 
     #[test]
     fn a_preview_joins_the_song_on_the_bar_without_changing_it() {
-        let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx));
+        let mut s = testkit::studio(&Context::default());
         s.project.repeat = false;
         assert_eq!(s.next_entry(1., 120., true), 4.);
         assert_eq!(s.next_entry(3.8, 120., true), 8., "too late for bar 2");

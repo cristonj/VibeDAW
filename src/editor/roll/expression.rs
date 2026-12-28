@@ -104,31 +104,61 @@ pub(in crate::editor) struct Index {
     pub pitches: (u8, u8),
     pub slides: std::sync::Arc<[(f32, u8)]>,
 }
+// A frame cache releases the snapshot once neither the roll nor any ghost
+// draws it. Its Arc keeps the slice address stable until the entry expires.
+#[derive(Clone, Copy)]
+struct Snapshot<'a>(&'a Clip);
+impl std::hash::Hash for Snapshot<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::ptr::hash(self.0.notes.as_slice(), state);
+    }
+}
+#[derive(Default)]
+struct Indexer;
+impl eframe::egui::cache::ComputerMut<Snapshot<'_>, Index> for Indexer {
+    fn compute(&mut self, Snapshot(c): Snapshot<'_>) -> Index {
+        let mut pitches = (127, 0);
+        let mut longest = 0_f32;
+        let mut sorted = true;
+        let mut prev = f32::NEG_INFINITY;
+        let mut has_slides = false;
+        for n in &c.notes {
+            pitches = (pitches.0.min(n.pitch), pitches.1.max(n.pitch));
+            sorted &= prev <= n.start;
+            prev = n.start;
+            longest = longest.max(n.duration);
+            has_slides |= n.expression.articulation == Slide;
+        }
+        let mut slides = vec![];
+        if has_slides {
+            slides.extend(c.notes.iter().map(|n| (n.start, n.pitch)));
+            if !sorted {
+                slides.sort_by(|a, b| a.0.total_cmp(&b.0));
+            }
+        }
+        Index {
+            notes: c.notes.clone(),
+            pitches,
+            longest: sorted.then_some(longest),
+            slides: slides.into(),
+        }
+    }
+}
 impl Index {
     pub fn get(ui: &Ui, c: &Clip) -> Self {
         Self::cached(ui.ctx(), c)
     }
     pub fn cached(ctx: &Context, c: &Clip) -> Self {
-        let id = Id::new(("clip note index", c.id.0));
-        if let Some(index) = ctx.data(|d| d.get_temp::<Self>(id))
-            && std::ptr::eq(index.notes.as_slice(), c.notes.as_slice())
-        {
-            return index;
+        type Cache = eframe::egui::cache::FrameCache<Index, Indexer>;
+        ctx.memory_mut(|m| m.caches.cache::<Cache>().get(Snapshot(c)))
+    }
+    /// Small ghost clips are cheaper to scan than to index.
+    pub fn range(ctx: &Context, c: &Clip, left: f32, right: f32) -> std::ops::Range<usize> {
+        if c.notes.len() < 512 {
+            0..c.notes.len()
+        } else {
+            Self::cached(ctx, c).visible(left, right, 0.)
         }
-        let index = Self {
-            notes: c.notes.clone(),
-            pitches: c
-                .notes
-                .iter()
-                .fold((127, 0), |(lo, hi), n| (lo.min(n.pitch), hi.max(n.pitch))),
-            longest: c
-                .notes
-                .is_sorted_by(|a, b| a.start <= b.start)
-                .then(|| c.notes.iter().map(|n| n.duration).fold(0., f32::max)),
-            slides: slides(c).into(),
-        };
-        ctx.data_mut(|d| d.insert_temp(id, index.clone()));
-        index
     }
     pub fn visible(&self, left: f32, right: f32, min_duration: f32) -> std::ops::Range<usize> {
         if let Some(longest) = self.longest {
@@ -141,14 +171,6 @@ impl Index {
             0..self.notes.len()
         }
     }
-}
-fn slides(c: &Clip) -> Vec<(f32, u8)> {
-    if !c.notes.iter().any(|n| n.expression.articulation == Slide) {
-        return vec![];
-    }
-    let mut v: Vec<_> = c.notes.iter().map(|n| (n.start, n.pitch)).collect();
-    v.sort_by(|a, b| a.0.total_cmp(&b.0));
-    v
 }
 pub(super) fn paint(
     ui: &mut Ui,

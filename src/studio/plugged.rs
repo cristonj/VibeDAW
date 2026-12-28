@@ -265,7 +265,7 @@ impl Studio {
 #[test]
 fn a_system_that_refuses_midi_says_so_where_keyboards_are_listed() {
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut s = testkit::studio(&ctx);
     let (tx, rx) = mpsc::channel();
     s.plugged.news = Some(rx);
     s.plugged_tick(&ctx);

@@ -285,7 +285,6 @@ pub(crate) fn encode_frames(
     Ok(bytes)
 }
 /// Encodes pre-quantized 16-bit or 24-bit integer PCM (exact bit-for-bit path).
-#[allow(dead_code)]
 pub(crate) fn encode_pcm(
     left: &[i64],
     right: Option<&[i64]>,
@@ -480,28 +479,7 @@ mod tests {
                     let streamed = w.finalize()?.into_inner();
                     let batch = encode_frames(&frames, rate, channels, bits)?;
                     assert_eq!(streamed, batch);
-                    let back = crate::files::Sample::decode(streamed, usize::MAX)?;
-                    assert_eq!((back.rate, back.frames.len()), (rate, frames.len()));
-                    let (scale_enc, scale_dec) = if bits == 24 {
-                        (8_388_607., 8_388_608.)
-                    } else {
-                        (32_767., 32_768.)
-                    };
-                    for (a, b) in frames.iter().zip(&back.frames) {
-                        for c in 0..2 {
-                            let src = if channels == 1 {
-                                (a[0] + a[1]) * 0.5
-                            } else {
-                                a[c]
-                            };
-                            let expected = (src.clamp(-1., 1.) * scale_enc).round();
-                            let got = (b[c] * scale_dec).round();
-                            assert_eq!(
-                                got, expected,
-                                "rate={rate} ch={channels} bits={bits} c={c}"
-                            );
-                        }
-                    }
+                    crate::files::check_pcm(&frames, rate, channels, bits, streamed)?;
                 }
             }
         }

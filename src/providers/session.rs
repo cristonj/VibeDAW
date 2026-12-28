@@ -41,15 +41,71 @@ struct Seen {
 struct Pool {
     ready: Vec<Session>,
     opening: Vec<Kind>,
+    reaper: bool,
     /// Counts how often each provider was closed, so one still opening then is not kept.
     closed: [usize; Provider::COUNT],
 }
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     ready: vec![],
     opening: vec![],
+    reaper: false,
     closed: [0; Provider::COUNT],
 });
 static OPENED: Condvar = Condvar::new();
+static REAPER: Condvar = Condvar::new();
+
+fn reap_idle() {
+    let mut pool = lock(&POOL);
+    loop {
+        let now = Instant::now();
+        let ended: Vec<_> = pool
+            .ready
+            .extract_if(.., |s| now.saturating_duration_since(s.used) >= KEEP)
+            .collect();
+        if !ended.is_empty() {
+            drop(pool);
+            drop(ended);
+            pool = lock(&POOL);
+            continue;
+        }
+        let next = pool.ready.iter().map(|s| s.used + KEEP).min();
+        pool = match next {
+            Some(deadline) => {
+                REAPER
+                    .wait_timeout(pool, deadline.saturating_duration_since(now))
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0
+            }
+            None => REAPER.wait(pool).unwrap_or_else(PoisonError::into_inner),
+        };
+    }
+}
+
+pub(super) fn bind_options(options: &mut Options, shared: &Shared) {
+    options.log = shared.log.clone();
+    options.draft = shared.draft.clone();
+    options.board = shared.board.clone();
+}
+
+pub(super) fn prepare_prompt(
+    r: &Request,
+    wav: Option<&[u8]>,
+    options: &Options,
+    hears: bool,
+) -> Result<Prompt> {
+    let mut prompt = r.prepare(wav)?;
+    prompt.configure(options, hears);
+    if !r.attachments.is_empty() {
+        prompt.data["attachments"] = Value::Array(
+            r.attachments
+                .iter()
+                .enumerate()
+                .map(|(i, f)| f.describe(i, hears))
+                .collect(),
+        );
+    }
+    Ok(prompt)
+}
 
 /// Opens a conversation in the background unless one already fits the next message.
 pub fn warm(provider: Provider, web: bool, next: Option<Conversation>) {
@@ -189,12 +245,7 @@ impl Session {
     /// Reports to another job from here on. False when the client has ended.
     pub fn serve(&mut self, shared: Arc<Shared>) -> bool {
         let rpc = &mut self.rpc;
-        let Some(mut process) = lock(&rpc.shared.process).take() else {
-            return false;
-        };
-        let alive = matches!(process.try_wait(), Ok(None));
-        *lock(&shared.process) = Some(process);
-        rpc.shared = shared;
+        let alive = rpc.attach(shared);
         rpc.deadline = Instant::now() + SETUP;
         rpc.stream = Default::default();
         while rpc.lines.try_recv().is_ok() {}
@@ -211,14 +262,15 @@ impl Session {
         pool.ready.push(self);
         let excess = pool.ready.len().saturating_sub(MOST);
         let ended: Vec<_> = pool.ready.drain(..excess).collect();
+        let start_reaper = !pool.reaper;
+        pool.reaper = true;
         drop(pool);
         drop(ended);
-        thread::spawn(|| {
-            thread::sleep(KEEP);
-            let old = |s: &mut Session| s.used.elapsed() >= KEEP;
-            let ended: Vec<_> = lock(&POOL).ready.extract_if(.., old).collect();
-            drop(ended);
-        });
+        if start_reaper {
+            thread::spawn(reap_idle);
+        } else {
+            REAPER.notify_one();
+        }
     }
     pub fn turn(
         &mut self,
@@ -230,15 +282,14 @@ impl Session {
         self.rpc.meter.take();
         let output = self.answer(request, expected, options);
         // A turn that failed halfway was used all the same.
-        let spent = ledger::Spent {
-            turns: 1,
-            seconds: started.elapsed().as_secs(),
-            ..self.rpc.meter.take()
-        };
-        if output.is_ok() || spent.tokens() > 0 {
-            let model = expected.map_or("", |c| c.model.as_str());
-            ledger::note(self.kind.0, model, spent);
-        }
+        let model = expected.map_or("", |c| c.model.as_str());
+        ledger::finish(
+            self.kind.0,
+            model,
+            started,
+            output.is_ok(),
+            self.rpc.meter.take(),
+        );
         output
     }
     fn answer(
@@ -275,17 +326,7 @@ impl Session {
             None
         };
         self.rpc.stage("Preparing your project");
-        let mut prompt = r.prepare(wav.as_deref())?;
-        prompt.configure(options, hears);
-        if !r.attachments.is_empty() {
-            prompt.data["attachments"] = Value::Array(
-                r.attachments
-                    .iter()
-                    .enumerate()
-                    .map(|(i, f)| f.describe(i, hears))
-                    .collect(),
-            );
-        }
+        let mut prompt = prepare_prompt(r, wav.as_deref(), options, hears)?;
         let song = prompt.data["session"].clone();
         let seen = self.seen.replace(Seen {
             conversation: r.conversation.map(|(thread, turns)| (thread, turns + 1)),
@@ -308,9 +349,7 @@ impl Session {
         send: impl FnOnce(&mut Rpc) -> Result<()>,
     ) -> Result<Output> {
         let shared = self.rpc.shared.clone();
-        options.log = shared.log.clone();
-        options.draft = shared.draft.clone();
-        options.board = shared.board.clone();
+        bind_options(&mut options, &shared);
         let sounds = self.sounds.clone();
         let (desk, work) = mpsc::channel();
         self.server.attend(Some(desk.clone()));

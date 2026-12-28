@@ -264,8 +264,9 @@ impl Studio {
 
 #[test]
 fn the_palette_finds_actions_by_everyday_words() {
+    use testkit::*;
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut s = studio(&ctx);
     let top =
         |s: &mut Studio, query: &str| s.palette_found(query).into_iter().next().map(|e| e.name);
     assert_eq!(top(&mut s, "mixer").as_deref(), Some("Show mixer"));
@@ -281,28 +282,14 @@ fn the_palette_finds_actions_by_everyday_words() {
     assert_eq!(top(&mut s, "qqqq"), None);
     // Typing and pressing Enter does it, then the window goes away.
     s.palette.open = true;
-    let mut frame = eframe::Frame::_new_kittest();
-    let press = |key| Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
-    use eframe::App;
     for events in [
         vec![],
         vec![],
         vec![Event::Text("automation".into())],
         vec![],
-        vec![press(Key::Enter)],
+        vec![key_down(Key::Enter)],
     ] {
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
-            events,
-            ..Default::default()
-        };
-        let _ = ctx.run(input, |ctx| s.update(ctx, &mut frame));
+        run(&mut s, &ctx, window(vec2(1000., 680.), 1., events));
     }
     assert!(!s.palette.open && s.dock == Dock::Automation);
 }

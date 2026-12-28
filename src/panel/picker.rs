@@ -170,16 +170,31 @@ pub(super) fn model_button(
 struct Find {
     query: String,
     at: usize,
+    cached_query: String,
+    cached_stamp: u64,
+    cached_groups: std::sync::Arc<Vec<ModelGroup>>,
 }
 fn find_id() -> Id {
     Id::new("find a model")
 }
+fn catalog_stamp(a: &Producer) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    for p in Provider::ALL {
+        if let Some(c) = a.connected(p) {
+            (p, a.provider_name(p), &c.models).hash(&mut h);
+        }
+    }
+    a.prefs.favorites.hash(&mut h);
+    h.finish()
+}
 
 /// One line to choose: a provider's model, and whether it hears audio.
 type Entry = (Provider, String, bool);
+type ModelGroup = (Option<Provider>, Vec<Entry>);
 
 /// Every model of every connected provider, starred ones first.
-fn entries(a: &Producer, query: &str) -> Vec<(Option<Provider>, Vec<Entry>)> {
+fn entries(a: &Producer, query: &str) -> Vec<ModelGroup> {
     let words: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
     let fits = |p: Provider, id: &str| {
         let text = format!("{} {} {id}", a.provider_name(p), model_name(id)).to_lowercase();
@@ -233,7 +248,14 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
     if fresh.is_none() {
         search.request_focus();
     }
-    let groups = entries(a, find.query.trim());
+    let trimmed = find.query.trim();
+    let stamp = catalog_stamp(a);
+    if find.cached_groups.is_empty() || find.cached_query != trimmed || find.cached_stamp != stamp {
+        find.cached_query = trimmed.to_owned();
+        find.cached_stamp = stamp;
+        find.cached_groups = std::sync::Arc::new(entries(a, trimmed));
+    }
+    let groups = find.cached_groups.clone();
     let count: usize = groups.iter().map(|g| g.1.len()).sum();
     if search.changed() {
         find.at = 0;
@@ -255,7 +277,7 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
         .max_height(height)
         .show(ui, |ui| {
             let mut row = 0;
-            for (provider, models) in &groups {
+            for (provider, models) in groups.iter() {
                 match provider {
                     None if models.is_empty() => continue,
                     None => label(ui, "Starred"),
@@ -413,14 +435,15 @@ fn model_row(
     if current {
         painter.circle_filled(face.left_center() + vec2(9., 0.), 3., ACCENT);
     }
-    let mut job = LayoutJob::simple_singleline(name, FontId::proportional(13.), FG);
     let inset = if audio { 100. } else { 52. };
-    job.wrap = TextWrapping::truncate_at_width((r.width() - inset).max(60.));
-    let g = painter.layout_job(job);
-    painter.galley(
-        ink_origin(&g, face.left_center() + vec2(20., 0.), Align::Min),
-        g,
+    truncated_text(
+        painter,
+        face.left_center() + vec2(20., 0.),
+        Align::Min,
+        name,
+        FontId::proportional(13.),
         FG,
+        (r.width() - inset).max(60.),
     );
     if audio {
         anchored_text(

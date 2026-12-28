@@ -1,6 +1,7 @@
 //! Piano roll and drum step grid with shared note gestures and auditioning.
 
 use super::*;
+use std::borrow::Cow;
 mod chords;
 pub(crate) mod draw;
 pub(super) mod expression;
@@ -222,11 +223,12 @@ impl Studio {
             let auto = ((h + chord_height - 19.) / 14.).clamp(12., 23.);
             let opened = ui.data(|d| d.get_temp::<f32>(fitted)).is_none();
             if fit_notes || opened {
-                let mut pitches = self.selected().unwrap().notes.iter().map(|n| n.pitch);
-                let first = pitches.next();
-                let (low, high) = first.map_or((60, 60), |p| {
-                    pitches.fold((p, p), |(a, b), p| (a.min(p), b.max(p)))
-                });
+                let clip = self.selected().unwrap();
+                let (low, high) = if clip.notes.is_empty() {
+                    (60, 60)
+                } else {
+                    expression::Index::get(ui, clip).pitches
+                };
                 // In a short dock, fit the bass as well as the higher voices
                 // even after reserving space for their chord names.
                 let minimum = if chords.is_some() { 5. } else { 7. };
@@ -370,11 +372,12 @@ impl Studio {
                 self.project.key_at(beat).to_owned()
             };
             let mut octaves = vec![];
-            for i in 0..rows {
+            let first_row = ((view.top() - r.top()) / row).floor().max(0.) as usize;
+            let last_row =
+                ((((ui.clip_rect().bottom() - r.top()) / row).floor() + 1.) as usize).min(rows);
+            let visible_rows = first_row..last_row;
+            for i in visible_rows.clone() {
                 let y = r.top() + row * i as f32;
-                if y + row < view.top() || y > ui.clip_rect().bottom() {
-                    continue;
-                }
                 let n = pitch_at(i);
                 let dark = matches!(n % 12, 1 | 3 | 6 | 8 | 10) && !drums;
                 let k = Rect::from_min_size(pos2(fixed, y), vec2(key - 2., row - 0.8));
@@ -479,7 +482,7 @@ impl Studio {
                             RAISED
                         };
                         let inset = 2_f32.min(size / 4.);
-                        for i in 0..rows {
+                        for i in visible_rows.clone() {
                             p.rect_filled(
                                 Rect::from_min_size(
                                     pos2(x + inset, r.top() + row * i as f32 + 2.),
@@ -546,11 +549,14 @@ impl Studio {
             let mut remove = None;
             let mut edit = None;
             let mut selected = self.note;
-            let mut ids = self.notes_selected.clone();
+            // An unchanged frame shouldn't copy a whole Select All.
+            let mut ids = Cow::Borrowed(&self.notes_selected);
             if let Some(i) = selected {
-                ids.insert(i);
-            } else {
-                ids.clear();
+                if !ids.contains(&i) {
+                    ids.to_mut().insert(i);
+                }
+            } else if !ids.is_empty() {
+                ids = Cow::Owned(Default::default());
             }
             let mut stroke = self.drum_stroke;
             let begun = response.drag_started_by(PointerButton::Primary);
@@ -567,7 +573,7 @@ impl Studio {
                 selection::marquee(&response, &p)
             };
             if band.is_some() {
-                ids = selection::band_base(&response, &ids);
+                ids = Cow::Owned(selection::band_base(&response, &ids));
                 selected = ids.first().copied();
             }
             let mut command = None;
@@ -609,12 +615,18 @@ impl Studio {
                         {
                             continue;
                         }
-                        for note in &other.notes {
-                            let start = other.start + offset + note.start;
+                        let at = other.start + offset;
+                        let visible_notes =
+                            expression::Index::range(ui.ctx(), other, left - at, right - at);
+                        for note in &other.notes[visible_notes] {
+                            let start = at + note.start;
                             let end = (start + note.duration).min(other.end() + offset).min(right);
                             let start = start.max(left);
                             if start < end {
                                 let y = r.top() + row * f32::from(127 - note.pitch);
+                                if y + row < visible.top() || y > visible.bottom() {
+                                    continue;
+                                }
                                 let rect = Rect::from_min_max(
                                     pos2(x0 + (start - origin) * ppb, y + 2.),
                                     pos2(x0 + (end - origin) * ppb, y + row - 2.),
@@ -706,7 +718,7 @@ impl Studio {
                     ui.ctx().set_cursor_icon(CursorIcon::ResizeHorizontal)
                 }
                 if band.is_some_and(|b| b.intersects(rect)) {
-                    ids.insert(i);
+                    ids.to_mut().insert(i);
                     selected.get_or_insert(i);
                 }
                 let picked = ids.contains(&i);
@@ -748,7 +760,7 @@ impl Studio {
                     rect,
                     p.clip_rect(),
                 );
-                let handles = ids.contains(&i) && ids.len() == 1 && !erasing;
+                let handles = picked && ids.len() == 1 && !erasing;
                 if !drums
                     && n.expression.bend_from == 0.
                     && n.expression.bend_to == 0.
@@ -793,19 +805,15 @@ impl Studio {
                 } else {
                     note_menu::show(&hit, Some(n), &mut command, self);
                 }
-                if drums
-                    && !picks
-                    && !ids.contains(&i)
-                    && hit.drag_started_by(PointerButton::Primary)
-                {
+                if drums && !picks && !picked && hit.drag_started_by(PointerButton::Primary) {
                     // Selected hits move. Any other hit starts a stroke that clears.
                     let press = ui.input(|i| i.pointer.press_origin());
                     stroke = press.map(|p| (false, p));
                 } else if drums && hit.clicked() && !(m.ctrl || m.command || m.shift) {
-                    ids.clear();
+                    ids = Cow::Owned(Default::default());
                     remove = Some(i)
                 } else if selection::starts_selection(&hit) {
-                    selected = selection::pick_note(&mut ids, i, selected, &hit, &c.notes);
+                    selected = selection::pick_note(ids.to_mut(), i, selected, &hit, &c.notes);
                     if hit.secondary_clicked() {
                         continue;
                     }
@@ -900,12 +908,14 @@ impl Studio {
             }
             self.drum_stroke = stroke;
             self.note_drag = drag;
-            if response.clicked() || band.is_some() || selected.is_some() {
-                self.release_track();
-            }
             if self.sketch.is_none() {
                 self.note = selected;
-                self.notes_selected = ids;
+                if let Cow::Owned(ids) = ids {
+                    self.notes_selected = ids;
+                }
+            }
+            if response.clicked() || band.is_some() || selected.is_some() {
+                self.release_track();
             }
             if copy {
                 let ids = self.note_indices();

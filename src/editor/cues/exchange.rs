@@ -1,5 +1,5 @@
 use super::*;
-use crate::edit::lyrics::read_lrc;
+use crate::edit::lyrics;
 use crate::studio::picker::Dialog;
 
 fn paste(p: &Project, s: &str, mut beat: f32, bars: u32) -> Vec<Cue> {
@@ -11,35 +11,6 @@ fn paste(p: &Project, s: &str, mut beat: f32, bars: u32) -> Vec<Cue> {
             let b = p.meter.bar_at(beat);
             beat += p.meter.bar_start(b + bars) - p.meter.bar_start(b);
         }
-    }
-    out
-}
-fn export(p: &Project, lrc: bool) -> String {
-    let clock = p.clock();
-    let tag = |b: f32| {
-        let t = (clock.seconds(b as f64) * 100.).round() as u64;
-        format!("{:02}:{:02}.{:02}", t / 6000, t / 100 % 60, t % 100)
-    };
-    let mut lines: Vec<_> = p.cues.iter().filter(|c| c.lyric).collect();
-    lines.sort_by(|a, b| a.start.total_cmp(&b.start));
-    let mut out = String::new();
-    for c in lines {
-        if lrc {
-            out += &format!("[{}]", tag(c.start));
-        }
-        if lrc && !c.words.is_empty() {
-            for (i, w) in c.words.iter().enumerate() {
-                if i > 0 && !w.joined {
-                    out.push(' ');
-                }
-                out += &format!("<{}>{}", tag(c.start + w.start), w.text);
-            }
-            let w = c.words.last().unwrap();
-            out += &format!("<{}>", tag(c.start + w.start + w.duration));
-        } else {
-            out += &c.text;
-        }
-        out.push('\n');
     }
     out
 }
@@ -92,28 +63,43 @@ impl Studio {
                     }
                 });
                 ui.separator();
-                ui.horizontal(|ui| {
-                    if ui.ink_button("Import LRC").clicked() {
-                        load = true;
-                    }
-                    for ext in ["lrc", "txt"] {
-                        if ui.ink_button(format!("Export .{ext}")).clicked() {
-                            save = Some(ext);
+                ui.horizontal_wrapped(|ui| {
+                    load = ui.ink_button("Import LRC or SRT…").clicked();
+                    ui.separator();
+                    ui.label("Export");
+                    for (ext, label, export) in [
+                        ("lrc", "LRC", lyrics::export_lrc as fn(&Project) -> String),
+                        ("srt", "SRT", lyrics::export_srt),
+                        ("txt", "TXT", lyrics::export_txt),
+                    ] {
+                        if ui.ink_button(label).clicked() {
+                            save = Some((ext, export));
                         }
                     }
                 });
             },
         );
         if load {
-            self.ask_path(Dialog::file().filter("Lyrics", &["lrc"]), |s, path| {
-                let cues = read_lrc(&s.project, &std::fs::read_to_string(path)?);
-                s.add_lyrics(cues)
-            });
+            self.ask_path(
+                Dialog::file().filter("Timed lyrics", &["lrc", "srt"]),
+                |s, path| {
+                    let text = std::fs::read_to_string(&path)?;
+                    let cues = if path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("srt"))
+                    {
+                        lyrics::read_srt(&s.project, &text)?
+                    } else {
+                        lyrics::read_lrc(&s.project, &text)
+                    };
+                    s.add_lyrics(cues)
+                },
+            );
         }
-        if let Some(ext) = save {
+        if let Some((ext, export)) = save {
             self.ask_path(
                 Dialog::save(format!("lyrics.{ext}")).filter("Lyrics", &[ext]),
-                move |s, path| Ok(std::fs::write(path, export(&s.project, ext == "lrc"))?),
+                move |s, path| Ok(std::fs::write(path, export(&s.project))?),
             );
         }
         if let Some(cues) = add {
@@ -148,7 +134,8 @@ mod tests {
         assert!(!p.cues[0].lyric);
         assert_eq!(p.cues[2].start, 12.);
         spread(&mut p.cues[1], 4., 0.25);
-        let lines = read_lrc(&p, &export(&p, true));
+        assert_eq!(lyrics::export_txt(&p), "Fire tonight\nAgain\n");
+        let lines = lyrics::read_lrc(&p, &lyrics::export_lrc(&p));
         assert_eq!(lines[0].text, "Fire tonight");
         assert_eq!(lines[0].words.len(), 2);
         assert!((lines[0].words[1].start - p.cues[1].words[1].start).abs() < 0.03);

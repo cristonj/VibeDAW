@@ -5,20 +5,11 @@ use crate::audio;
 
 fn request(text: &str) -> Request {
     Request {
-        attachments: vec![],
-        focus: Default::default(),
         project: Project::demo(),
-        track: 0,
         clip: Some(1),
-        note: None,
         beat: 8.,
-        screen: String::new(),
-        skills: Skills::default(),
-        audio: false,
-        ask: false,
         prompt: text.into(),
-        history: vec![],
-        conversation: None,
+        ..Default::default()
     }
 }
 #[test]

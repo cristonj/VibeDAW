@@ -3,31 +3,34 @@ use super::*;
 use anyhow::Context as _;
 use std::sync::{Arc, Mutex};
 
-#[derive(Clone)]
-#[allow(dead_code)]
-pub struct Repo(pub(super) Arc<Mutex<PathBuf>>);
+/// Where a song's history is now, and the queue its work waits in. Clones follow Save As.
+#[derive(Clone, Default)]
+pub struct Repo {
+    location: Arc<Mutex<PathBuf>>,
+    pub(super) queue: Queue,
+}
 impl Timeline {
-    #[allow(dead_code)]
     pub fn repo(&mut self) -> Repo {
         self.flush();
         self.start();
-        Repo(self.location.clone())
+        self.repo.clone()
     }
     pub(super) fn relocate_handle(&self) {
-        let location = self.location.clone();
+        let location = self.repo.location.clone();
         let path = self.writer.clone().unwrap();
-        submit(move || *location.lock().unwrap() = path);
+        self.repo
+            .queue
+            .submit(move || *location.lock().unwrap() = path);
     }
 }
-#[allow(dead_code)]
 impl Repo {
     fn call<T: Send + 'static>(
         &self,
         op: impl FnOnce(&Store) -> Result<T> + Send + 'static,
     ) -> Result<T> {
         let (tx, rx) = mpsc::channel();
-        let path = self.0.clone();
-        submit(move || {
+        let path = self.location.clone();
+        self.queue.submit(move || {
             let store = Store(path.lock().unwrap().clone());
             let _ = tx.send(op(&store));
         });
@@ -36,19 +39,40 @@ impl Repo {
     pub fn status(&self) -> Result<Status> {
         self.call(Store::status)
     }
-    pub fn branches(&self) -> Result<std::collections::BTreeMap<String, String>> {
-        Ok(self.status()?.branches)
-    }
     pub fn log(&self, limit: usize, version: Option<&str>) -> Result<Vec<Entry>> {
         let v = version.map(str::to_owned);
         self.call(move |s| s.graph(&s.refs()?, v.as_deref(), limit))
     }
-    pub fn show(&self, reference: &str) -> Result<Entry> {
-        self.log(1, Some(reference))?.pop().context("No checkpoint")
-    }
     pub fn checkout(&self, reference: &str) -> Result<Project> {
         let v = reference.to_owned();
         self.call(move |s| s.restore(&s.resolve(&s.refs()?, &v)?))
+    }
+    /// Combines a version with an unsaved song that grew from HEAD. Writes nothing.
+    pub fn merge_onto(&self, from: &str, onto: &Project) -> Result<(Project, Report)> {
+        let (f, p) = (from.to_owned(), onto.clone());
+        self.call(move |s| {
+            let refs = s.refs()?;
+            let (ours, theirs) = (s.resolve(&refs, "HEAD")?, s.resolve(&refs, &f)?);
+            let base = s.restore(&s.ancestor(ours, theirs.clone())?)?;
+            Ok(combine(&base, &p, &s.restore(&theirs)?))
+        })
+    }
+    pub fn revert_parts(
+        &self,
+        reference: &str,
+        parts: Option<Vec<String>>,
+        onto: &Project,
+    ) -> Result<(Project, Report)> {
+        let (r, p) = (reference.to_owned(), onto.clone());
+        self.call(move |s| s.revert_checkpoint(&r, parts.as_deref(), &p))
+    }
+}
+// History fixtures use the same FIFO as the editor. The application
+// queues changes through Timeline, without blocking on their results.
+#[cfg(test)]
+impl Repo {
+    pub fn show(&self, reference: &str) -> Result<Entry> {
+        self.log(1, Some(reference))?.pop().context("No checkpoint")
     }
     pub fn diff(&self, a: &str, b: &str) -> Result<Diff> {
         let (a, b) = (a.to_owned(), b.to_owned());
@@ -97,41 +121,6 @@ impl Repo {
     pub fn merge(&self, from: &str, into: &str) -> Result<(Project, Report)> {
         let (a, b) = (from.to_owned(), into.to_owned());
         self.call(move |s| s.merge(&a, &b))
-    }
-    /// Combines a version with an unsaved song that grew from HEAD. Writes nothing.
-    pub fn merge_onto(&self, from: &str, onto: &Project) -> Result<(Project, Report)> {
-        let (f, p) = (from.to_owned(), onto.clone());
-        self.call(move |s| {
-            let refs = s.refs()?;
-            let (ours, theirs) = (s.resolve(&refs, "HEAD")?, s.resolve(&refs, &f)?);
-            let base = s.restore(&s.ancestor(ours, theirs.clone())?)?;
-            Ok(combine(&base, &p, &s.restore(&theirs)?))
-        })
-    }
-    pub fn revert_parts(
-        &self,
-        reference: &str,
-        parts: Option<Vec<String>>,
-        onto: &Project,
-    ) -> Result<(Project, Report)> {
-        let (r, p) = (reference.to_owned(), onto.clone());
-        self.call(move |s| s.revert_checkpoint(&r, parts.as_deref(), &p))
-    }
-    pub fn cherry_pick(
-        &self,
-        reference: &str,
-        keys: &[String],
-        onto: &Project,
-    ) -> Result<(Project, Report)> {
-        let (r, p, k) = (reference.to_owned(), onto.clone(), keys.to_vec());
-        self.call(move |s| {
-            let (a, b) = s.pair(&r)?;
-            Ok(if k.is_empty() {
-                combine(&a, &p, &b)
-            } else {
-                cherry_pick(&a, &b, &k, &p)
-            })
-        })
     }
 }
 impl Store {

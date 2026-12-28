@@ -55,13 +55,7 @@ pub(super) fn connect(p: Provider, setup: &Setup, shared: &Shared) -> Result<Con
         .flatten()
         .filter(|m| m["remote_host"].is_null() && m["remote_model"].is_null())
         .filter_map(|m| m[field].as_str())
-        .filter(|id| {
-            !id.is_empty()
-                && id.len() <= 256
-                && !id.contains(char::is_control)
-                && !id.ends_with(":cloud")
-                && !id.ends_with("-cloud")
-        })
+        .filter(|id| valid_model_id(id) && !id.ends_with(":cloud") && !id.ends_with("-cloud"))
         .map(|id| (id.to_string(), false))
         .collect();
     models.sort();
@@ -108,20 +102,8 @@ pub(super) fn send(
     options.listen = false;
     options.web = false;
     options.online = false;
-    options.board = shared.board.clone();
-    options.log = shared.log.clone();
-    options.draft = shared.draft.clone();
-    let mut prompt = r.prepare(None)?;
-    prompt.configure(&options, false);
-    if !r.attachments.is_empty() {
-        prompt.data["attachments"] = Value::Array(
-            r.attachments
-                .iter()
-                .enumerate()
-                .map(|(i, f)| f.describe(i, false))
-                .collect(),
-        );
-    }
+    session::bind_options(&mut options, &shared);
+    let prompt = session::prepare_prompt(&r, None, &options, false)?;
     prompt.check()?;
     let mut draft = prompt.workspace(&r, options, false, &cancel, &stage);
     let tools:Vec<_>=crate::producer::tools().as_array().unwrap().iter().map(|t|json!({
@@ -189,11 +171,7 @@ pub(super) fn send(
         }
         bail!("Local model exceeded 32 steps. Try a smaller request.")
     })();
-    if result.is_ok() || spent.tokens() > 0 {
-        spent.turns = 1;
-        spent.seconds = started.elapsed().as_secs();
-        ledger::note(p, model, spent);
-    }
+    ledger::finish(p, model, started, result.is_ok(), spent);
     result
 }
 

@@ -251,7 +251,7 @@ mod tests {
 
     fn studio() -> (Studio, Context, eframe::Frame) {
         let ctx = Context::default();
-        let s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let s = testkit::studio(&ctx);
         (s, ctx, eframe::Frame::_new_kittest())
     }
 

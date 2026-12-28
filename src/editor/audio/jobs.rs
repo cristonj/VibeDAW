@@ -280,45 +280,9 @@ pub(super) fn process(
                         }
                     }
                 })?;
-                let plain_clip = c.offset == 0.
-                    && !c.reverse
-                    && !c.repeat
-                    && c.semitones == 0.
-                    && c.loop_region.is_none()
-                    && c.time.is_default()
-                    && c.fade_in == 0.
-                    && c.fade_out == 0.;
-                for (name, part) in [
-                    ("Drums", parts.drums),
-                    ("Bass", parts.bass),
-                    ("Vocals", parts.vocals),
-                    ("Other", parts.other),
-                ] {
-                    ensure!(!cancel(), "Cancelled");
-                    let mut t = Track::new(name, Sound::Audio);
-                    if plain_clip {
-                        let mut clips = edit::print::store_clips(p, name, c.start, r, part)?;
-                        for out in &mut clips {
-                            out.gain_db = c.gain_db;
-                            out.tint = c.tint;
-                        }
-                        t.clips = clips.into();
-                    } else {
-                        let mut out = c.clone();
-                        out.id = ObjectId::new();
-                        out.link = None;
-                        out.group = None;
-                        out.name = name.into();
-                        out.takes.clear();
-                        out.sample = Some(crate::files::push_or_reuse(
-                            p,
-                            Sample::from_frames(part, r)?,
-                        ));
-                        t.clips.push(out);
-                    }
-                    p.tracks.push(t);
-                }
-                edit::mute_clips(p, &[(i, j)], false, true)?;
+                edit::print::store_stems(p, (i, j), parts, cancel, |name| {
+                    Track::new(name, Sound::Audio)
+                })?;
                 continue;
             }
             Align(guide) => {

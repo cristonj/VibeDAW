@@ -101,6 +101,32 @@ fn forks_and_recovery() -> Result<()> {
 }
 
 #[test]
+fn cue_waits_for_earlier_edits_and_follows_save_as() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut t = Timeline::default();
+    t.bind(&Context::default(), Some(&dir.path().join("first.vibe")));
+    let repo = t.repo();
+    let mut p = song();
+    for (bpm, name) in [(90., "first"), (91., "second"), (92., "third")] {
+        // The edit is still waiting when Cue asks for the song from its own thread.
+        t.repo
+            .queue
+            .submit(|| std::thread::sleep(Duration::from_millis(50)));
+        p.bpm = bpm;
+        t.saved(&dir.path().join(name).with_extension("vibe"), &p);
+        let cue = repo.clone();
+        let read = std::thread::spawn(move || cue.checkout("HEAD"));
+        assert_eq!(read.join().unwrap()?.bpm, bpm);
+    }
+    // Each copy keeps its own past, and only the last one has every save.
+    for (name, saves) in [("first", 1), ("second", 2), ("third", 3)] {
+        let path = dir.path().join(name).with_extension("vibe");
+        assert_eq!(Store(sidecar(&path)).timeline()?.len(), saves);
+    }
+    Ok(())
+}
+
+#[test]
 fn duplicate_note_removal_and_overlapping_additions() {
     let o = song();
     let mut a = o.clone();

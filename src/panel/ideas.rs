@@ -28,14 +28,6 @@ struct Idea {
     draft: String,
 }
 
-fn bars(first: u32, last: u32) -> String {
-    if first == last {
-        format!("Bar {first}")
-    } else {
-        format!("Bars {first}–{last}")
-    }
-}
-
 fn opening(song: &Project) -> (String, u32) {
     let first = song
         .meter
@@ -45,7 +37,7 @@ fn opening(song: &Project) -> (String, u32) {
     } else {
         first + 3
     };
-    (bars(first, last), first)
+    (bar_range(first, last), first)
 }
 
 // Project strings are labels only. Don't promote imported names or lyrics
@@ -93,7 +85,7 @@ impl Ideas {
                 t.clips.iter().min_by(|a, b| a.start.total_cmp(&b.start))
             });
             if let Some(c) = focus {
-                let span = bars(song.meter.bar_at(c.start), song.meter.bar_before(c.end()));
+                let span = bar_range(song.meter.bar_at(c.start), song.meter.bar_before(c.end()));
                 let detail = format!(
                     "{span}  ·  {}  ·  {}",
                     name(&t.name, t.sound.name()),
@@ -377,7 +369,7 @@ impl Ideas {
                 continue;
             }
             added += 1;
-            let span = bars(gap.first, gap.last);
+            let span = bar_range(gap.first, gap.last);
             let detail = format!("{span}  ·  {}", name(&t.name, t.sound.name()));
             let place = format!(
                 "{} the {} in {}",
@@ -623,15 +615,14 @@ impl Idea {
             (&self.title, -8.5, bold(14.), FG),
             (&self.detail, 9.5, FontId::proportional(12.5), DIM),
         ] {
-            let mut job = text::LayoutJob::simple_singleline(text.clone(), font, ink);
-            job.wrap = text::TextWrapping::truncate_at_width(
-                (r.width() - if active { 58. } else { 24. }).max(1.),
-            );
-            let g = p.layout_job(job);
-            p.galley(
-                ink_origin(&g, r.left_center() + vec2(16., y), Align::Min),
-                g,
+            truncated_text(
+                p,
+                r.left_center() + vec2(16., y),
+                Align::Min,
+                text,
+                font,
                 ink,
+                r.width() - if active { 58. } else { 24. },
             );
         }
         hit.widget_info(|| {
@@ -866,6 +857,7 @@ mod tests {
 
     #[test]
     fn refresh_and_insert_stay_local_preserve_the_draft_and_mode() {
+        use crate::studio::testkit::{Drawn, left, window};
         let song = Project::default();
         let ctx = Context::default();
         install_fonts(&ctx);
@@ -876,53 +868,24 @@ mod tests {
         };
         let draw = |a: &mut Producer, events| {
             let mut inserted = false;
-            let out = ctx.run(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(248., 262.))),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| {
-                    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-                        inserted = a.session_ideas(ui, &song, 0, None, None, 262.);
-                        assert!(ui.min_rect().right() <= 248.);
-                    });
-                },
-            );
+            let out = ctx.run(window(vec2(248., 262.), 1., events), |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    inserted = a.session_ideas(ui, &song, 0, None, None, 262.);
+                    assert!(ui.min_rect().right() <= 248.);
+                });
+            });
             (out, inserted)
         };
-        let find = |out: &FullOutput, text: &str| {
-            out.shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    Shape::Text(t) if t.galley.text() == text => {
-                        Some(t.pos + t.galley.mesh_bounds.center().to_vec2())
-                    }
-                    _ => None,
-                })
-                .unwrap()
-        };
         let click = |a: &mut Producer, pos| {
-            let hit = |pressed| {
-                vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ]
-            };
-            draw(a, hit(true));
-            draw(a, hit(false))
+            draw(a, vec![Event::PointerMoved(pos), left(pos, true)]);
+            draw(a, vec![Event::PointerMoved(pos), left(pos, false)])
         };
         let (out, _) = draw(&mut a, vec![]);
-        let (after, inserted) = click(&mut a, find(&out, "Refresh"));
+        let (after, inserted) = click(&mut a, out.ink("Refresh").center());
         assert!(!inserted && a.prompt == "Keep the first verse.");
         let next = &a.ideas.as_ref().unwrap().rows[0];
         assert_ne!(next.title, "Make a whole song with me");
-        let pos = find(&after, &next.title);
+        let pos = after.ink(&next.title).center();
         assert!(click(&mut a, pos).1);
         assert!(a.prompt.starts_with("Keep the first verse.\n\n"));
         assert!(a.prompt.ends_with('?') && a.mode == Mode::Ask && !a.busy());

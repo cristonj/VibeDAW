@@ -668,17 +668,7 @@ fn prompt(ctx: &Context, h: &mut Timeline, p: &Project) {
         ui.spacing_mut().item_spacing.y = 10.;
         ui.add_space(4.);
         let ready = !name.trim().is_empty();
-        let field = ui.add(input_box(
-            TextEdit::singleline(name)
-                .hint_text(RichText::new("Name").color(DIM))
-                .char_limit(128)
-                .desired_width(302.),
-            false,
-        ));
-        if ui.memory(|m| m.focused().is_none()) && !field.lost_focus() {
-            field.request_focus();
-        }
-        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let enter = dialogs::name_field(ui, name, 128);
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let save = InkButton::new("Save").min_size(vec2(72., 32.));
             submit = ui.add_enabled(ready, save).clicked() || ready && enter;

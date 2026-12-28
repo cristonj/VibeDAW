@@ -755,17 +755,11 @@ mod tests {
     #[test]
     fn option_keys_type_nothing_unless_someone_is_typing() {
         let ctx = Context::default();
-        let s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let s = testkit::studio(&ctx);
         let kept = |key, modifiers| {
             let mut raw = RawInput {
                 events: vec![
-                    Event::Key {
-                        key,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers,
-                    },
+                    testkit::key_event(key, true, modifiers),
                     Event::Text("π".into()),
                 ],
                 ..Default::default()

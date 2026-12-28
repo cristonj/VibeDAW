@@ -1,6 +1,7 @@
 //! See docs/versions.md, "Checkpoints" and "Interface". Each tab groups edits
-//! into checkpoints. A single background queue serializes sidecar operations
-//! across tabs, and drain waits for queued work at shutdown.
+//! into checkpoints. Every tab and its Cue threads hold the same background
+//! queue, which keeps sidecar operations in order across songs. Drain waits for
+//! queued work at shutdown.
 mod commands;
 mod exchange;
 mod git;
@@ -15,12 +16,11 @@ use crate::model::Project;
 use anyhow::{Result, ensure};
 use eframe::egui::Context;
 pub use music::*;
-#[allow(unused_imports)]
 pub use repo::Repo;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{OnceLock, mpsc},
+    sync::mpsc,
     time::{Duration, Instant},
 };
 use store::Store;
@@ -33,9 +33,12 @@ const EDIT_IDLE: Duration = Duration::from_millis(700);
 const COLLECTION_GRACE: Duration = Duration::from_secs(30 * 86_400);
 
 type Task = Box<dyn FnOnce() + Send>;
-fn submit(task: impl FnOnce() + Send + 'static) {
-    static QUEUE: OnceLock<mpsc::Sender<Task>> = OnceLock::new();
-    let queue = QUEUE.get_or_init(|| {
+/// Runs history work in the order it was queued. Whoever writes a song's history
+/// keeps a handle, so work from any thread joins the same line.
+#[derive(Clone)]
+struct Queue(mpsc::Sender<Task>);
+impl Queue {
+    fn open() -> Self {
         let (tx, rx) = mpsc::channel::<Task>();
         std::thread::Builder::new()
             .name("Song history".into())
@@ -45,14 +48,33 @@ fn submit(task: impl FnOnce() + Send + 'static) {
                 }
             })
             .expect("history writer");
-        tx
-    });
-    let _ = queue.send(Box::new(task));
+        Self(tx)
+    }
+    fn submit(&self, task: impl FnOnce() + Send + 'static) {
+        let _ = self.0.send(Box::new(task));
+    }
+}
+impl Default for Queue {
+    /// Vibe has one queue. Songs share it because closing, reopening and saving
+    /// one as another must happen in order. Each test has its own, so that
+    /// `drain` never waits for the other tests.
+    fn default() -> Self {
+        #[cfg(not(test))]
+        {
+            static QUEUE: std::sync::OnceLock<Queue> = std::sync::OnceLock::new();
+            QUEUE.get_or_init(Self::open).clone()
+        }
+        #[cfg(test)]
+        {
+            thread_local!(static QUEUE: Queue = Queue::open());
+            QUEUE.with(Self::clone)
+        }
+    }
 }
 // Called only after the native event loop has returned and dropped every tab.
 pub fn drain() {
     let (tx, rx) = mpsc::channel();
-    submit(move || {
+    Queue::default().submit(move || {
         let _ = tx.send(());
     });
     let _ = rx.recv();
@@ -85,7 +107,7 @@ struct Burst {
 }
 /// Per-tab checkpoint state, including pending edits and asynchronous results.
 pub struct Timeline {
-    location: std::sync::Arc<std::sync::Mutex<PathBuf>>,
+    repo: Repo,
     pub status: Status,
     pub compare: Option<(Box<Project>, Diff)>,
     pub listening: bool,
@@ -125,7 +147,7 @@ impl Default for Timeline {
         id[6] = (id[6] & 15) | 64;
         id[8] = (id[8] & 63) | 128;
         Self {
-            location: Default::default(),
+            repo: Default::default(),
             status: Status {
                 current: "Main".into(),
                 ..Default::default()
@@ -214,7 +236,7 @@ impl Timeline {
         };
         let tx = self.tx.clone();
         let ctx = self.ctx.clone();
-        submit(move || {
+        self.repo.queue.submit(move || {
             let _ = tx.send(task(Store(path)));
             if let Some(ctx) = ctx {
                 ctx.request_repaint()

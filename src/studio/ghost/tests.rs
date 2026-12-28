@@ -1,11 +1,10 @@
 //! Drive the scheduler and keys without a window or worker timing.
 use super::*;
-use eframe::App;
+use testkit::*;
 
 struct Desk {
     ctx: Context,
     studio: Studio,
-    frame: eframe::Frame,
     size: Vec2,
     shapes: Vec<epaint::ClippedShape>,
 }
@@ -13,13 +12,12 @@ struct Desk {
 impl Desk {
     fn new() -> Self {
         let ctx = Context::default();
-        let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut studio = testkit::studio(&ctx);
         studio.show_producer = false;
         studio.panes.collapsed = false;
         let mut d = Self {
             ctx,
             studio,
-            frame: eframe::Frame::_new_kittest(),
             size: vec2(1500., 900.),
             shapes: vec![],
         };
@@ -27,15 +25,9 @@ impl Desk {
         d
     }
     fn tick(&mut self, events: Vec<Event>, modifiers: Modifiers) {
-        let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
-            modifiers,
-            events,
-            ..Default::default()
-        };
-        let (studio, frame) = (&mut self.studio, &mut self.frame);
-        let out = self.ctx.run(raw, |ctx| studio.update(ctx, frame));
-        self.shapes = out.shapes;
+        let mut raw = window(self.size, 1., events);
+        raw.modifiers = modifiers;
+        self.shapes = run(&mut self.studio, &self.ctx, raw).shapes;
     }
     fn idle(&mut self, frames: usize) {
         for _ in 0..frames {
@@ -43,16 +35,7 @@ impl Desk {
         }
     }
     fn key(&mut self, key: Key, modifiers: Modifiers) {
-        self.tick(
-            vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers,
-            }],
-            modifiers,
-        );
+        self.tick(vec![key_event(key, true, modifiers)], modifiers);
         self.tick(vec![], Modifiers::NONE);
     }
     fn suggest(&mut self) {
@@ -417,15 +400,7 @@ fn click_in_compact_lyric_preview_keeps_caret_and_accepts_all_lines() {
     let press = |d: &mut Desk, pos: Pos2| {
         d.tick(vec![Event::PointerMoved(pos)], Modifiers::NONE);
         for pressed in [true, false] {
-            d.tick(
-                vec![Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                }],
-                Modifiers::NONE,
-            );
+            d.tick(vec![left(pos, pressed)], Modifiers::NONE);
         }
     };
     let card = d.studio.ghost.lyric_card.get().unwrap();

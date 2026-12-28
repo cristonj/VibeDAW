@@ -1,11 +1,12 @@
 //! Editor layout, pointer gestures and meter boundary tests.
 
 use super::*;
+use crate::studio::testkit::{left, studio, window};
 
 #[test]
 fn arrangement_header_fits_between_the_window_and_producer() {
     let ctx = Context::default();
-    let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut studio = studio(&ctx);
     for (width, scale) in [
         (360., 2.),
         (400., 1.5),
@@ -17,15 +18,7 @@ fn arrangement_header_fits_between_the_window_and_producer() {
             studio.project.loop_start = if long { 4000. } else { 0. };
             studio.project.loop_end = if long { MAX_BEATS } else { 32. };
             studio.zoom = if long { 10. } else { 1. };
-            let mut input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 340.))),
-                ..Default::default()
-            };
-            input
-                .viewports
-                .get_mut(&ViewportId::ROOT)
-                .unwrap()
-                .native_pixels_per_point = Some(scale);
+            let input = window(vec2(width, 340.), scale, vec![]);
             let out = ctx.run(input, |ctx| {
                 CentralPanel::default()
                     .frame(Frame::NONE)
@@ -56,7 +49,7 @@ fn arrangement_header_fits_between_the_window_and_producer() {
 
 fn drag_note(start: f32, duration: f32, grip: f32, delta: Vec2) -> Note {
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut s = studio(&ctx);
     let mut c = Clip::new("Timing", 0., 64.);
     c.add(63, start, duration, 0.72);
     s.project.tracks[0].clips = vec![c].into();
@@ -64,16 +57,9 @@ fn drag_note(start: f32, duration: f32, grip: f32, delta: Vec2) -> Note {
     s.note = Some(0);
     s.snap = 0.25_f32.into();
     let mut tick = |events| {
-        ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 400.))),
-                events,
-                ..Default::default()
-            },
-            |ctx| {
-                CentralPanel::default().show(ctx, |ui| s.roll(ui, false));
-            },
-        )
+        ctx.run(window(vec2(1000., 400.), 1., events), |ctx| {
+            CentralPanel::default().show(ctx, |ui| s.roll(ui, false));
+        })
     };
     for _ in 0..3 {
         let _ = tick(vec![]);
@@ -96,16 +82,10 @@ fn drag_note(start: f32, duration: f32, grip: f32, delta: Vec2) -> Note {
         .expect("visible selected note");
     let origin = note.left_center() + vec2(grip * note.width(), 0.);
     let at = origin + delta;
-    let button = |pos, pressed| Event::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
     let _ = tick(vec![Event::PointerMoved(origin)]);
-    let _ = tick(vec![button(origin, true)]);
+    let _ = tick(vec![left(origin, true)]);
     let _ = tick(vec![Event::PointerMoved(at)]);
-    let _ = tick(vec![button(at, false)]);
+    let _ = tick(vec![left(at, false)]);
     s.selected().unwrap().notes[0]
 }
 
@@ -134,7 +114,7 @@ fn compact_sixteenth_has_distinct_grab_and_resize_areas() {
 #[test]
 fn cannot_add_a_track_past_the_meter_capacity() {
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx));
+    let mut s = studio(&ctx);
     s.project = crate::performance::dense_tracks(MAX_TRACKS);
     s.select(0, Some(0));
     s.add_track(Sound::Keys);

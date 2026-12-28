@@ -16,14 +16,13 @@ fn enter_steps_through_matches_and_replace_says_how_many() {
     p.cues.clear();
     h.studio.reset(p, None);
     h.studio.run_command(&h.ctx.clone(), Command::Find);
-    h.tick(vec![]);
-    let out = h.tick(vec![]);
-    let find = Harness::ink(&out, "Find");
+    let out = h.settle(2);
+    let find = out.ink("Find");
     h.click_at(find.right_center() + vec2(40., 0.));
-    h.tick(vec![Event::Text("CHORUS".into())]);
+    h.write("CHORUS");
     let out = h.tick(vec![]);
-    Harness::ink(&out, "2 matches");
-    Harness::ink(&out, "Bar 5 · Lead · Last chorus");
+    out.ink("2 matches");
+    out.ink("Bar 5 · Lead · Last chorus");
     let mut seen = vec![];
     for _ in 0..3 {
         h.key(Key::Enter);

@@ -32,17 +32,6 @@ pub fn tempo(
     }
     done(p, "Edited tempo", beat)
 }
-/// Estimate tempo from tap timestamps in seconds.
-pub fn tap_tempo(p: &mut Project, beat: f32, taps: &[f64], follow: bool) -> Result<String> {
-    let mut t = tools::Taps::default();
-    let bpm = taps
-        .iter()
-        .map(|&s| t.tap(s))
-        .last()
-        .flatten()
-        .context("Tap at least twice, 0.2 to 2 seconds apart")?;
-    tempo(p, beat, Some(bpm), false, follow)
-}
 /// Set the opening key or insert/remove a key change.
 pub fn key(p: &mut Project, beat: f32, key: Option<&str>) -> Result<String> {
     ensure!(

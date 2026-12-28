@@ -1,10 +1,8 @@
 use super::*;
-fn studio() -> Studio {
-    Studio::new(&eframe::CreationContext::_new_kittest(Context::default()))
-}
+use testkit::*;
 
 fn client() -> Result<Studio> {
-    let mut s = studio();
+    let mut s = studio(&Context::default());
     let link = Link::start()?;
     let hello = json!({"type":"hello","account":"Test","uid":"synthetic-a"});
     assert_eq!(link.test_post(hello)["type"], "ready");
@@ -82,13 +80,7 @@ fn stalled_cloud_save_can_be_abandoned_and_the_song_saved_locally() -> Result<()
     });
     assert!(s.projects.source == Source::Recent);
     for action in ["Stop waiting", "Save as…", "Saving to cloud…"] {
-        assert!(
-            frame
-                .shapes
-                .iter()
-                .any(|shape| matches!(&shape.shape, Shape::Text(t) if t.galley.text()==action)),
-            "Missing {action}"
-        );
+        assert!(frame.shows(action), "Missing {action}");
     }
     s.stop_waiting();
     assert!(s.dirty && !s.closing && s.action.is_none() && !s.projects.saving());
@@ -278,7 +270,7 @@ fn immediate_switch_waits_for_the_cloud_revision_and_does_not_repeat_a_conflict(
 #[test]
 fn browser_only_recovery_has_a_refresh_action() {
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut s = studio(&ctx);
     s.projects.open = true;
     s.projects.local_only = true;
     s.projects.account = "This browser".into();
@@ -287,11 +279,7 @@ fn browser_only_recovery_has_a_refresh_action() {
         let _ = ctx.run(RawInput::default(), |ctx| s.project_window(ctx));
     }
     let out = ctx.run(RawInput::default(), |ctx| s.project_window(ctx));
-    assert!(
-        out.shapes
-            .iter()
-            .any(|shape| matches!(&shape.shape, Shape::Text(t) if t.galley.text()=="Refresh"))
-    );
+    assert!(out.shows("Refresh"));
 }
 
 fn record() -> Value {
@@ -299,7 +287,7 @@ fn record() -> Value {
 }
 #[test]
 fn save_uses_the_submitted_snapshot_and_never_clears_a_new_edit() -> Result<()> {
-    let mut s = studio();
+    let mut s = studio(&Context::default());
     let file = files::cloud_file(&s.project)?;
     let (copy, old) = files::from_cloud(file)?;
     assert!(!old && copy == s.project);
@@ -315,7 +303,7 @@ fn save_uses_the_submitted_snapshot_and_never_clears_a_new_edit() -> Result<()> 
 
 #[test]
 fn old_project_opens_as_a_copy_and_missing_audio_stays_marked() -> Result<()> {
-    let mut s = studio();
+    let mut s = studio(&Context::default());
     let mut song: Song = serde_json::from_value(record())?;
     song.legacy = true;
     let (project, old) = files::from_cloud(json!({
@@ -353,7 +341,7 @@ fn old_project_opens_as_a_copy_and_missing_audio_stays_marked() -> Result<()> {
 }
 #[test]
 fn opening_a_download_preserves_the_unsaved_project_in_its_tab() -> Result<()> {
-    let mut s = studio();
+    let mut s = studio(&Context::default());
     let (tx, rx) = mpsc::channel();
     tx.send(Ok((Project::default(), false)))
         .unwrap_or_else(|_| panic!("closed"));
@@ -364,10 +352,7 @@ fn opening_a_download_preserves_the_unsaved_project_in_its_tab() -> Result<()> {
     assert!(matches!(s.action, Some(Action::OpenCloud)));
     let ctx = Context::default();
     theme(&ctx);
-    let mut frame = eframe::Frame::_new_kittest();
-    let _ = ctx.run(RawInput::default(), |ctx| {
-        eframe::App::update(&mut s, ctx, &mut frame)
-    });
+    run(&mut s, &ctx, RawInput::default());
     assert!(s.pending.is_none());
     assert_eq!(s.project_count(), 2);
     assert!(s.projects.linked());

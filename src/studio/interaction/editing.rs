@@ -13,17 +13,13 @@ impl Harness {
         h.studio.reset(Project::demo(), None);
         h.studio.project.tracks[0].name = "Header".into();
         h.studio.dock = Dock::Editor;
-        h.tick(vec![]);
-        let out = h.tick(vec![]);
-        let pos = Harness::spots(&out, "Header")
-            .into_iter()
-            .min_by(|a, b| a.y.total_cmp(&b.y))
-            .unwrap();
+        let out = h.settle(2);
+        let pos = out.spot("Header", |p| p.y);
         (h, pos)
     }
     fn type_text(&mut self, text: &str) {
         for c in text.chars() {
-            self.tick(vec![Event::Text(c.into())]);
+            self.write(&c.to_string());
         }
     }
     pub(super) fn undo(&mut self) {
@@ -107,9 +103,7 @@ fn typing_is_one_undo_step_until_a_pause() {
     let empty = text(&h);
     h.type_text("moon");
     assert_eq!(text(&h), "moon");
-    for _ in 0..70 {
-        h.tick(vec![]);
-    }
+    h.settle(70);
     h.type_text("light");
     assert_eq!(text(&h), "moonlight");
     h.undo();
@@ -126,11 +120,7 @@ fn a_folder_name_applies_when_its_field_goes_away() {
     let ids = vec![h.studio.project.tracks[0].id.0];
     // The menu and its field are gone in the next frame.
     let draw = |h: &mut Harness, events: Vec<Event>| {
-        let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, h.size)),
-            events,
-            ..Default::default()
-        };
+        let raw = window(h.size, h.scale, events);
         let ids = ids.clone();
         let _ = h.ctx.run(raw, |ctx| {
             CentralPanel::default().show(ctx, |ui| {
@@ -140,16 +130,7 @@ fn a_folder_name_applies_when_its_field_goes_away() {
         });
     };
     draw(&mut h, vec![]);
-    draw(
-        &mut h,
-        vec![Event::Key {
-            key: Key::Tab,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        }],
-    );
+    draw(&mut h, vec![key_event(Key::Tab, true, Modifiers::NONE)]);
     draw(&mut h, vec![]);
     for c in ["B", "a", "n", "d"] {
         draw(&mut h, vec![Event::Text(c.into())]);

@@ -185,13 +185,23 @@ pub(super) struct ContextSelection<'s> {
 }
 
 impl ContextSelection<'_> {
+    pub(super) fn label(&self) -> String {
+        crate::producer::focus_label_parts(
+            self.project,
+            self.clips,
+            self.notes,
+            self.range,
+            self.track,
+            self.clip,
+        )
+    }
     pub(super) fn snapshot(&self) -> crate::producer::MessageFocus {
+        let label = self.label();
         let focus = crate::producer::EditorFocus {
             clips: self.clips.clone(),
             notes: self.notes.clone(),
             range: self.range,
         };
-        let label = crate::producer::focus_label(self.project, &focus, self.track, self.clip);
         crate::producer::MessageFocus {
             focus,
             track: self.track,
@@ -219,7 +229,7 @@ fn foot_row(ui: &mut Ui, a: &Producer, selection: &ContextSelection<'_>) {
                 .map(|(a, b)| format!("Bars {}–{}", meter.bar_at(a), meter.bar_before(b)));
             let accent = tint(t.tint, color(selection.track));
             let ink = track_ink(accent);
-            let label = selection.snapshot().label;
+            let label = selection.label();
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(Label::new(RichText::new(label).size(12.).color(ink)).truncate())
                     .on_hover_ui(|ui| {
@@ -354,10 +364,10 @@ fn round_action(ui: &mut Ui, stop: bool, available: bool, hint: &str) -> Respons
 
 /// A message typed while Producer works either steers this reply or waits for the next one.
 fn running_actions(ui: &mut Ui, a: &mut Producer, submit: bool, selection: &ContextSelection<'_>) {
-    let elapsed = a.started.map_or(0, |t| t.elapsed().as_secs());
+    let elapsed = a.started.as_ref().map_or(Duration::ZERO, Instant::elapsed);
     let question = a.question().is_some();
     let live = activity::status(a);
-    let time = format!("{}:{:02}", elapsed / 60, elapsed % 60);
+    let time = activity::clock(elapsed);
     let (r, _) = ui.allocate_exact_size(vec2(54., 30.), Sense::hover());
     let dot = r.left_center() + vec2(5., 0.);
     if let Some(live) = live {
@@ -569,18 +579,11 @@ fn choices(project: &Project, filter: &str) -> Vec<String> {
         }
     }
     if !words.is_empty() {
-        for s in crate::producer::sample_catalog::RECORDINGS.iter() {
-            if words.iter().all(|w| {
-                "sample library".contains(*w)
-                    || s.tags.contains(*w)
-                    || s.id.contains(*w)
-                    || s.name.to_lowercase().contains(*w)
-            }) {
-                add(
-                    format!("@{} (sample · library ID {})", s.name, s.id),
-                    s.tags,
-                );
-            }
+        for s in crate::producer::sampling::matching_recordings(&words) {
+            add(
+                format!("@{} (sample · library ID {})", s.name, s.id),
+                s.tags,
+            );
         }
     }
     items.sort_by_key(|item| item.0);

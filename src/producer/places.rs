@@ -1,7 +1,7 @@
 //! Everywhere Vibe can take someone, and every control it can point at. Producer,
 //! highlights, tours and Find any action all read this one list.
 use super::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::LazyLock;
 
 macro_rules! places {
@@ -749,17 +749,25 @@ pub fn practice(edits: &[Value], p: &Project) -> Result<Project> {
             .all(|e| e.get("source").is_none() && e["op"] != "sample"),
         "A step's edits can’t bring in recordings"
     );
-    let raw = json!({"message":"","edits":edits}).to_string();
     let cancel = || false;
     let quiet = |_: &'static str| {};
     let mut sampler = sampling::Sampler::new(&cancel, &quiet);
-    let done = Proposal::parse_scoped(&raw, p, false, &Scope::default(), &mut sampler)?;
+    let done = Proposal::apply_edits(
+        String::new(),
+        edits.to_vec(),
+        vec![],
+        p,
+        false,
+        &Scope::default(),
+        &mut sampler,
+    )?;
     Ok(done.project)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn show(v: Value) -> Result<Move> {
         serde_json::from_value::<Show>(v)

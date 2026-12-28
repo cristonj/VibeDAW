@@ -666,7 +666,7 @@ impl Studio {
 fn phone_edits_protect_dirty_tabs_and_allow_undo() -> Result<()> {
     use super::super::link::Remote;
     use std::sync::mpsc::sync_channel;
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    let mut s = testkit::studio(&Context::default());
     let original = Project::default();
     s.reset(original.clone(), None);
     s.projects.uid = "pc-test".into();
@@ -711,7 +711,7 @@ fn devices_edit_this_computers_own_projects_in_place() -> Result<()> {
     let path = tmp.path().join("Mine.vibe");
     let original = Project::default();
     files::save(&original, &path)?;
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    let mut s = testkit::studio(&Context::default());
     s.projects.uid = "pc-test".into();
     let head = json!({"id":"id","name":"Untitled","bpm":100,"revision":"a","legacy":false});
     let request = |kind: &str, ready: bool, bpm: f32| {

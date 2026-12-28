@@ -269,14 +269,69 @@ fn strength(name: &str) -> (Option<u8>, String) {
     let plain = words.collect::<Vec<_>>().join(" ");
     (name.split_whitespace().find_map(level), plain)
 }
-/// The same instrument played at a usual strength. The softest takes are whispers.
-fn typical(r: &'static Recording) -> &'static Recording {
-    let (_, plain) = strength(&instrument(r.name));
-    let same = |(source, name): &Family| *source == r.source && strength(name).1 == plain;
-    let takes = INSTRUMENTS.iter().filter(|(family, _)| same(family));
-    let mut takes: Vec<_> = takes.map(|(_, all)| all[0]).collect();
-    takes.sort_by_key(|r| strength(r.name).0);
-    takes[takes.len() / 2]
+
+struct Indexed {
+    recording: &'static Recording,
+    name_lower: String,
+    terms: String,
+    plain_family: String,
+    release: bool,
+}
+static SEARCH_INDEX: LazyLock<Vec<Indexed>> = LazyLock::new(|| {
+    RECORDINGS
+        .iter()
+        .map(|r| {
+            let name_lower = r.name.to_lowercase();
+            let terms = format!("{} {} {}", r.id, name_lower, r.tags).replace(['-', '_', ','], " ");
+            let release = terms
+                .split_whitespace()
+                .any(|w| matches!(w, "rel" | "releases" | "release"));
+            let plain_family = strength(&instrument(r.name)).1;
+            Indexed {
+                recording: r,
+                name_lower,
+                terms,
+                plain_family,
+                release,
+            }
+        })
+        .collect()
+});
+static TYPICAL: LazyLock<HashMap<(&'static str, String), &'static Recording>> =
+    LazyLock::new(|| {
+        let mut groups: HashMap<(&'static str, String), Vec<&'static Recording>> = HashMap::new();
+        for ((source, name), all) in INSTRUMENTS.iter() {
+            groups
+                .entry((*source, strength(name).1))
+                .or_default()
+                .push(all[0]);
+        }
+        groups
+            .into_iter()
+            .map(|(k, mut takes)| {
+                takes.sort_by_key(|r| strength(r.name).0);
+                let mid = takes[takes.len() / 2];
+                (k, mid)
+            })
+            .collect()
+    });
+
+/// Library recordings matching every lowercase search word (used by `@` autocomplete).
+pub(crate) fn matching_recordings<'a>(
+    words: &'a [&'a str],
+) -> impl Iterator<Item = &'static Recording> + 'a {
+    SEARCH_INDEX.iter().filter_map(move |e| {
+        let r = e.recording;
+        words
+            .iter()
+            .all(|w| {
+                "sample library".contains(*w)
+                    || r.tags.contains(*w)
+                    || r.id.contains(*w)
+                    || e.name_lower.contains(*w)
+            })
+            .then_some(r)
+    })
 }
 
 /// `[source, name, root]` per recording. An instrument recorded note by note is one row, with
@@ -285,51 +340,53 @@ pub(super) fn catalog(request: &str) -> Vec<serde_json::Value> {
     let lower = request.to_lowercase();
     let words: Vec<_> = lower.split_whitespace().take(12).collect();
     // Keep initial context compact. Search the extended index only on demand.
-    let mut rows = if words.is_empty() {
-        STARTERS.iter().collect::<Vec<_>>()
+    let mut rows: Vec<&Indexed> = if words.is_empty() {
+        SEARCH_INDEX[..STARTERS.len()].iter().collect()
     } else {
-        let mut matches = RECORDINGS
+        let wanted = words.iter().any(|w| w.starts_with("rel"));
+        let mut matches = SEARCH_INDEX
             .iter()
-            .filter_map(|r| {
-                let name = r.name.to_lowercase();
-                let mut terms = format!("{} {} {}", r.id, name, r.tags);
-                terms = terms.replace(['-', '_', ','], " ");
+            .filter_map(|e| {
+                let r = e.recording;
                 let exact = words
                     .iter()
-                    .filter(|&&w| terms.split_whitespace().any(|t| t == w))
+                    .filter(|&&w| e.terms.split_whitespace().any(|t| t == w))
                     .count();
                 let hits = words
                     .iter()
-                    .filter(|&&w| terms.contains(w) || r.id.contains(w))
+                    .filter(|&&w| e.terms.contains(w) || r.id.contains(w))
                     .count();
                 if hits == 0 {
                     return None;
                 }
-                let release = terms
-                    .split_whitespace()
-                    .any(|w| matches!(w, "rel" | "releases" | "release"));
-                let wanted = words.iter().any(|w| w.starts_with("rel"));
                 let score = hits * 4
                     + exact * 2
-                    + usize::from(name.contains(&lower)) * 3
-                    + usize::from(release == wanted) * 3
+                    + usize::from(e.name_lower.contains(&lower)) * 3
+                    + usize::from(e.release == wanted) * 3
                     + usize::from(r.id == lower) * 100;
-                Some((score, r))
+                Some((score, e))
             })
             .collect::<Vec<_>>();
         matches.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-        matches.into_iter().map(|(_, r)| r).collect()
+        matches.into_iter().map(|(_, e)| e).collect()
     };
     let mut seen = std::collections::HashSet::new();
-    rows.retain(|r| {
-        let new = seen.insert((r.source, strength(&instrument(r.name)).1));
+    rows.retain(|e| {
+        let r = e.recording;
+        let new = seen.insert((r.source, e.plain_family.as_str()));
         new || relatives(r).iter().all(|r| r.root.is_none())
     });
     rows.truncate(14);
     rows.into_iter()
-        .map(|r| match r.root {
-            Some(_) if r.id != lower => typical(r),
-            _ => r,
+        .map(|e| {
+            let r = e.recording;
+            match r.root {
+                Some(_) if r.id != lower => TYPICAL
+                    .get(&(r.source, e.plain_family.clone()))
+                    .copied()
+                    .unwrap_or(r),
+                _ => r,
+            }
         })
         .map(|r| {
             let mut notes: Vec<_> = relatives(r).iter().filter_map(|r| r.root).collect();

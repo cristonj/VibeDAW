@@ -69,6 +69,19 @@ pub enum Filter {
     HighShelf,
     AllPass,
 }
+impl From<crate::model::BandKind> for Filter {
+    fn from(kind: crate::model::BandKind) -> Self {
+        use crate::model::BandKind::*;
+        match kind {
+            Peak => Self::Peak,
+            LowShelf => Self::LowShelf,
+            HighShelf => Self::HighShelf,
+            HighPass => Self::HighPass,
+            LowPass => Self::LowPass,
+            Notch => Self::Notch,
+        }
+    }
+}
 impl Filter {
     pub fn named(name: &str) -> Option<Self> {
         Some(match name {
@@ -83,58 +96,61 @@ impl Filter {
             _ => return None,
         })
     }
-    /// Normalized biquad coefficients [b0, b1, b2, a1, a2].
-    fn coefficients(self, hz: f32, q: f32, gain_db: f32, rate: f32) -> [f32; 5] {
-        let w = TAU * hz.clamp(1., rate * 0.49) / rate;
-        let (sin, cos) = w.sin_cos();
-        let alpha = sin / (2. * q.max(0.01));
-        let g = 10f32.powf(gain_db / 40.);
-        let shelf = 2. * g.sqrt() * alpha;
-        let (b, a) = match self {
-            Self::LowPass => (
-                [(1. - cos) / 2., 1. - cos, (1. - cos) / 2.],
-                [1. + alpha, -2. * cos, 1. - alpha],
-            ),
-            Self::HighPass => (
-                [(1. + cos) / 2., -1. - cos, (1. + cos) / 2.],
-                [1. + alpha, -2. * cos, 1. - alpha],
-            ),
-            Self::BandPass => ([alpha, 0., -alpha], [1. + alpha, -2. * cos, 1. - alpha]),
-            Self::Notch => ([1., -2. * cos, 1.], [1. + alpha, -2. * cos, 1. - alpha]),
-            Self::AllPass => (
-                [1. - alpha, -2. * cos, 1. + alpha],
-                [1. + alpha, -2. * cos, 1. - alpha],
-            ),
-            Self::Peak => (
-                [1. + alpha * g, -2. * cos, 1. - alpha * g],
-                [1. + alpha / g, -2. * cos, 1. - alpha / g],
-            ),
-            Self::LowShelf => (
-                [
-                    g * ((g + 1.) - (g - 1.) * cos + shelf),
-                    2. * g * ((g - 1.) - (g + 1.) * cos),
-                    g * ((g + 1.) - (g - 1.) * cos - shelf),
-                ],
-                [
-                    (g + 1.) + (g - 1.) * cos + shelf,
-                    -2. * ((g - 1.) + (g + 1.) * cos),
-                    (g + 1.) + (g - 1.) * cos - shelf,
-                ],
-            ),
-            Self::HighShelf => (
-                [
-                    g * ((g + 1.) + (g - 1.) * cos + shelf),
-                    -2. * g * ((g - 1.) + (g + 1.) * cos),
-                    g * ((g + 1.) + (g - 1.) * cos - shelf),
-                ],
-                [
-                    (g + 1.) - (g - 1.) * cos + shelf,
-                    2. * ((g - 1.) - (g + 1.) * cos),
-                    (g + 1.) - (g - 1.) * cos - shelf,
-                ],
-            ),
-        };
-        [b[0], b[1], b[2], a[1], a[2]].map(|x| x / a[0])
+    /// Unnormalized [b0, b1, b2, a0, a1, a2]. The mixer evaluates the
+    /// response in f64 near DC. Audio and Cue's sweeps use f32.
+    pub(crate) fn biquad<T: rustfft::num_traits::Float>(self, radians: T, q: T, g: T) -> [T; 6] {
+        let (s, c) = radians.sin_cos();
+        let one = T::one();
+        let two = one + one;
+        let a = s / (two * q);
+        let r = two * g.sqrt() * a;
+        let (u, v) = (g + one, g - one);
+        let middle = -two * c;
+        match self {
+            Self::Peak => [
+                one + a * g,
+                middle,
+                one - a * g,
+                one + a / g,
+                middle,
+                one - a / g,
+            ],
+            Self::LowShelf => [
+                g * (u - v * c + r),
+                two * g * (v - u * c),
+                g * (u - v * c - r),
+                u + v * c + r,
+                -two * (v + u * c),
+                u + v * c - r,
+            ],
+            Self::HighShelf => [
+                g * (u + v * c + r),
+                -two * g * (v + u * c),
+                g * (u + v * c - r),
+                u - v * c + r,
+                two * (v - u * c),
+                u - v * c - r,
+            ],
+            Self::Notch => [one, middle, one, one + a, middle, one - a],
+            Self::LowPass => [
+                (one - c) / two,
+                one - c,
+                (one - c) / two,
+                one + a,
+                middle,
+                one - a,
+            ],
+            Self::HighPass => [
+                (one + c) / two,
+                -one - c,
+                (one + c) / two,
+                one + a,
+                middle,
+                one - a,
+            ],
+            Self::BandPass => [a, T::zero(), -a, one + a, middle, one - a],
+            Self::AllPass => [one - a, middle, one + a, one + a, middle, one - a],
+        }
     }
     /// `hz` holds one frequency, or evenly spaced ones for a sweep.
     pub fn run(self, x: &mut [f32], hz: &[f32], q: f32, gain_db: f32, rate: u32) {
@@ -144,9 +160,19 @@ impl Filter {
         }
         let length = x.len().max(1) as f32;
         let (mut u, mut v) = (0., 0.);
+        let rate = rate as f32;
+        let g = 10f32.powf(gain_db / 40.);
+        let mut previous = None;
+        let mut coefficients = [0.; 5];
         for (i, block) in x.chunks_mut(STEP).enumerate() {
             let hz = at(hz, (i * STEP) as f32 / length);
-            let [b0, b1, b2, a1, a2] = self.coefficients(hz, q, gain_db, rate as f32);
+            if previous != Some(hz) {
+                let w = TAU * hz.clamp(1., rate * 0.49) / rate;
+                let [b0, b1, b2, a0, a1, a2] = self.biquad(w, q.max(0.01), g);
+                coefficients = [b0, b1, b2, a1, a2].map(|x| x / a0);
+                previous = Some(hz);
+            }
+            let [b0, b1, b2, a1, a2] = coefficients;
             for s in block {
                 let y = b0 * *s + u;
                 u = b1 * *s - a1 * y + v;

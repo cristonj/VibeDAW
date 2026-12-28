@@ -1,6 +1,7 @@
 //! What Cue writes down for next time, without being asked. Notes about the musician and
 //! techniques that worked go with every song and stay in `~/.vibe/memory.json`. Notes about
 //! one song are saved with its threads. Data only, never part of the instructions.
+use super::lock;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -8,7 +9,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,9 +74,6 @@ pub struct Memory {
     pub wishes: String,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
 fn slug(name: &str) -> String {
     let words = name.split(|c: char| !c.is_alphanumeric());
     let words: Vec<_> = words.filter(|w| !w.is_empty()).collect();

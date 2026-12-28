@@ -14,16 +14,16 @@ fn the_key_is_chosen_typed_or_detected() {
     h.click("Bb");
     assert_eq!(h.studio.project.key, "Bb dorian", "stays open");
     let out = h.tick(vec![]);
-    let root = Harness::ink(&out, "Dorian").left_top();
-    let typed = pos2(root.x + 60., Harness::ink(&out, "C#").top() - 30.);
+    let root = out.ink("Dorian").left_top();
+    let typed = pos2(root.x + 60., out.ink("C#").top() - 30.);
     h.click_at(typed);
-    h.press_all();
-    h.tick(vec![Event::Text("Hijaz".into())]);
+    h.press(Key::A, Modifiers::COMMAND);
+    h.write("Hijaz");
     let out = h.tick(vec![]);
-    Harness::ink(&out, "Not recognized. Try F# minor or D dorian.");
+    out.ink("Not recognized. Try F# minor or D dorian.");
     assert_eq!(h.studio.project.key, "Bb dorian", "keeps the last real key");
-    h.press_all();
-    h.tick(vec![Event::Text("g min.".into())]);
+    h.press(Key::A, Modifiers::COMMAND);
+    h.write("g min.");
     h.tick(vec![]);
     assert_eq!(h.studio.project.key, "g min.");
     let c = &mut h.studio.project.tracks[0].clips[0];
@@ -50,23 +50,10 @@ fn the_key_is_chosen_typed_or_detected() {
 fn an_old_key_vibe_cannot_read_is_kept_and_pointed_out() {
     let mut h = Harness::new(1440., 1.);
     h.studio.project.key = "Hijaz".into();
-    h.tick(vec![]);
-    let out = h.tick(vec![]);
-    Harness::ink(&out, "Hijaz");
+    let out = h.settle(2);
+    out.ink("Hijaz");
     h.click("Hijaz");
     let out = h.tick(vec![]);
-    Harness::ink(&out, "Not recognized. Try F# minor or D dorian.");
+    out.ink("Not recognized. Try F# minor or D dorian.");
     assert_eq!(h.studio.project.key, "Hijaz");
-}
-
-impl Harness {
-    fn press_all(&mut self) {
-        self.tick(vec![Event::Key {
-            key: Key::A,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::COMMAND,
-        }]);
-    }
 }

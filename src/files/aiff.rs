@@ -144,28 +144,7 @@ mod tests {
                         w.write_frame(f)?;
                     }
                     let bytes = w.finalize()?.into_inner();
-                    let back = crate::files::Sample::decode(bytes, usize::MAX)?;
-                    assert_eq!((back.rate, back.frames.len()), (rate, frames.len()));
-                    let (scale_enc, scale_dec) = if bits == 24 {
-                        (8_388_607., 8_388_608.)
-                    } else {
-                        (32_767., 32_768.)
-                    };
-                    for (a, b) in frames.iter().zip(&back.frames) {
-                        for c in 0..2 {
-                            let src = if channels == 1 {
-                                (a[0] + a[1]) * 0.5
-                            } else {
-                                a[c]
-                            };
-                            let expected = (src.clamp(-1., 1.) * scale_enc).round();
-                            let got = (b[c] * scale_dec).round();
-                            assert_eq!(
-                                got, expected,
-                                "rate={rate} ch={channels} bits={bits} c={c}"
-                            );
-                        }
-                    }
+                    crate::files::check_pcm(&frames, rate, channels, bits, bytes)?;
                 }
             }
         }

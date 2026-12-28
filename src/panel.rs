@@ -677,6 +677,37 @@ impl Producer {
         self.note = self.error.take();
     }
 }
+pub(super) fn truncated_text(
+    p: &Painter,
+    at: Pos2,
+    align: Align,
+    text: impl Into<String>,
+    font: FontId,
+    color: Color32,
+    max_width: f32,
+) -> f32 {
+    let mut job = text::LayoutJob::simple_singleline(text.into(), font, color);
+    job.wrap = text::TextWrapping::truncate_at_width(max_width.max(1.));
+    let g = p.layout_job(job);
+    let width = g.size().x;
+    p.galley(ink_origin(&g, at, align), g, color);
+    width
+}
+
+pub(super) fn bar_range(first: u32, last: u32) -> String {
+    if first == last {
+        format!("Bar {first}")
+    } else {
+        format!("Bars {first}–{last}")
+    }
+}
+
+pub(super) fn bar_span(meter: &crate::model::MeterMap, from: f32, to: f32) -> String {
+    let first = meter.bar_at(from);
+    let last = meter.bar_before(to).max(first);
+    bar_range(first, last)
+}
+
 fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option<usize>) {
     let entry = chosen.and_then(|i| entries.get(i));
     let value = entry.map_or("Automatic", |g| g.title);
@@ -695,11 +726,15 @@ fn guide_picker(ui: &mut Ui, title: &str, entries: &[Guide], chosen: &mut Option
         bold(13.),
         DIM,
     );
-    let at = r.left_center() + vec2(66., 0.);
-    let mut job = text::LayoutJob::simple_singleline(value.into(), bold(13.), FG);
-    job.wrap = text::TextWrapping::truncate_at_width((r.width() - 92.).max(1.));
-    let g = p.layout_job(job);
-    p.galley(ink_origin(&g, at, Align::Min), g, FG);
+    truncated_text(
+        p,
+        r.left_center() + vec2(66., 0.),
+        Align::Min,
+        value,
+        bold(13.),
+        FG,
+        r.width() - 92.,
+    );
     let c = r.right_center() - vec2(10., 0.);
     p.add(Shape::line(
         vec![c - vec2(2., 4.), c + vec2(2., 0.), c + vec2(-2., 4.)],
@@ -1107,8 +1142,7 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::Project;
-    use eframe::App;
+    use crate::studio::testkit::{Drawn, left, run, studio, window};
     #[test]
     fn sending_is_enough_whoever_wrote_the_history() {
         let mut a = Producer::default();
@@ -1129,20 +1163,9 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         a.fixture = Some(tx);
         a.request(Request {
-            attachments: vec![],
-            focus: Default::default(),
-            project: Project::default(),
-            track: 0,
-            clip: None,
-            note: None,
-            beat: 0.,
-            screen: String::new(),
             ask: true,
-            audio: false,
-            history: vec![],
-            conversation: None,
             prompt: a.prompt.clone(),
-            skills: Skills::default(),
+            ..Default::default()
         });
         // The chat came from OpenAI and goes along to Google at once.
         assert_eq!(a.history[0].provider, Provider::OpenAI);
@@ -1161,7 +1184,7 @@ mod tests {
         }
     }
     #[test]
-    fn stopping_preserves_both_drafts_and_does_not_send_the_queue() {
+    fn stopping_preserves_both_drafts_says_data_stays_sent_and_does_not_send_queue() {
         let mut a = Producer {
             sending: true,
             sent: "previous".into(),
@@ -1170,6 +1193,8 @@ mod tests {
             ..Default::default()
         };
         a.cancel();
+        assert!(a.error.is_none());
+        assert!(a.note.as_deref().unwrap().contains("cannot be recalled"));
         assert_eq!(a.prompt, "editing");
         assert_eq!(a.failed_prompt.as_deref(), Some("previous"));
         assert!(!a.busy() && a.queue.len() == 1);
@@ -1184,50 +1209,16 @@ mod tests {
         assert!(a.failed_prompt.is_none());
     }
     #[test]
-    fn stopping_says_that_sent_data_stays_sent() {
-        let mut a = Producer {
-            sending: true,
-            ..Default::default()
-        };
-        a.cancel();
-        assert!(a.error.is_none());
-        assert!(a.note.unwrap().contains("cannot be recalled"));
-    }
-    #[test]
     fn busy_composer_keeps_one_stop_target_and_queues_only_on_request() {
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-        let mut f = eframe::Frame::_new_kittest();
+        let mut s = studio(&ctx);
         s.producer.example_busy();
         s.producer.chain = Some(threads::Chain::default());
-        let mut tick = |s: &mut Studio, events| {
-            ctx.run(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| s.update(ctx, &mut f),
-            )
-        };
-        let hit = |p, pressed| {
-            vec![
-                Event::PointerMoved(p),
-                Event::PointerButton {
-                    pos: p,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]
-        };
-        let find_text = |out: &FullOutput, caption: &str| {
-            out.shapes.iter().find_map(|shape| match &shape.shape {
-                Shape::Text(t) if t.galley.text() == caption => {
-                    Some(t.pos + t.galley.rect.center().to_vec2())
-                }
-                _ => None,
-            })
+        let tick = |s: &mut Studio, events| run(s, &ctx, window(vec2(1000., 680.), 1., events));
+        let click = |s: &mut Studio, p| {
+            for pressed in [true, false] {
+                let _ = tick(s, vec![Event::PointerMoved(p), left(p, pressed)]);
+            }
         };
         for _ in 0..3 {
             let _ = tick(&mut s, vec![]);
@@ -1241,10 +1232,7 @@ mod tests {
             "Edit & retry",
             "Branch",
         ] {
-            assert!(
-                find_text(&out, text).is_none(),
-                "Unexpected busy action {text}"
-            );
+            assert!(!out.shows(text), "Unexpected busy action {text}");
         }
         let stop_at = |out: &FullOutput| -> Vec<_> {
             out.shapes
@@ -1261,19 +1249,14 @@ mod tests {
         assert!(stop.x > 900. && stop.x < 987. && stop.y > 520. && stop.y < 663.);
         s.producer.prompt = "Move that fill back".into();
         let draft = tick(&mut s, vec![]);
-        let queue = find_text(&draft, "Up next").expect("Queue appears when typing");
+        let queue = draft.ink("Up next").center();
         assert!(queue.x + 38. < stop.x && (queue.y - stop.y).abs() < 6.);
-        for pressed in [true, false] {
-            let _ = tick(&mut s, hit(queue, pressed));
-        }
+        click(&mut s, queue);
         assert_eq!(s.producer.followups[0].0, "Move that fill back");
         assert!(s.producer.prompt.is_empty() && s.producer.sending);
         // The waiting message has a row of its own, so Stop may have moved.
         let out = tick(&mut s, vec![]);
-        let stop = stop_at(&out)[0];
-        for pressed in [true, false] {
-            let _ = tick(&mut s, hit(stop, pressed));
-        }
+        click(&mut s, stop_at(&out)[0]);
         assert!(!s.producer.busy());
         // Stopping keeps what waits, but does not send it.
         assert_eq!(s.producer.followups.len(), 1);
@@ -1282,8 +1265,7 @@ mod tests {
     #[test]
     fn skills_are_reachable_at_minimum_size() {
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-        let mut f = eframe::Frame::_new_kittest();
+        let mut s = studio(&ctx);
         s.producer.provider = Provider::Google;
         s.producer.connection = Some(Connected {
             identity: "Google · Antigravity CLI".into(),
@@ -1292,33 +1274,13 @@ mod tests {
             ..Default::default()
         });
         s.producer.prompt = "Write a lo-fi bassline".into();
-        let mut tick = |events| {
-            ctx.run(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| s.update(ctx, &mut f),
-            )
-        };
-        let find = |out: &FullOutput, caption: &str| {
-            out.shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    Shape::Text(t) if t.galley.text() == caption => {
-                        Some(t.pos + t.galley.rect.center().to_vec2())
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("Missing {caption}"))
-        };
+        let mut tick = |events| run(&mut s, &ctx, window(vec2(1000., 680.), 1., events));
         for _ in 0..3 {
             let _ = tick(vec![]);
         }
         let before = tick(vec![]);
         // The paperclip is the nearest icon before the model picker.
-        let model = find(&before, "Gemini Test");
+        let model = before.ink("Gemini Test").center();
         assert!(model.y < 640., "Send is off screen");
         let pos = before
             .shapes
@@ -1335,24 +1297,16 @@ mod tests {
             .max_by(|a, b| a.x.total_cmp(&b.x))
             .expect("paperclip");
         for pressed in [true, false] {
-            let _ = tick(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
+            let _ = tick(vec![Event::PointerMoved(pos), left(pos, pressed)]);
         }
         for _ in 0..3 {
             let _ = tick(vec![]);
         }
-        let pin = find(&tick(vec![]), "Pinned skills & clip lock");
+        let pin = tick(vec![]).ink("Pinned skills & clip lock").center();
         for _ in 0..4 {
             let _ = tick(vec![Event::PointerMoved(pin)]);
         }
-        let item = find(&tick(vec![]), "Edit selected clip only");
+        let item = tick(vec![]).ink("Edit selected clip only").center();
         assert!(item.x > 0. && item.x < 1000. && item.y > 0. && item.y < 680.);
     }
 }

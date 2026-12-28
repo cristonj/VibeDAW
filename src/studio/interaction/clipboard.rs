@@ -24,8 +24,7 @@ impl Harness {
         p.tracks[0].clips.push(c);
         h.studio.reset(p, None);
         h.studio.dock = Dock::Editor;
-        h.tick(vec![]);
-        h.tick(vec![]);
+        h.settle(2);
         h
     }
 }

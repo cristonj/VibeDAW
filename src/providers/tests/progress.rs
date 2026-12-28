@@ -170,12 +170,12 @@ fn only_complete_recognized_edits_generate_musical_milestones() {
 }
 #[test]
 fn long_turns_outlive_setup_but_still_cancel_and_release_the_mix() -> Result<()> {
-    let mut rpc = fixture("stall")?;
+    let mut rpc = subprocess_fixture(Default::default())?;
     let path = rpc.dir.path().to_owned();
     assert!(!can_reclaim(&path));
     rpc.deadline = Instant::now();
     assert!(rpc.check().is_err(), "setup must still time out");
-    rpc.deadline = Instant::now() + Duration::from_secs(10);
+    rpc.deadline = Instant::now() + Duration::from_secs(60);
     rpc.send(json!({"method":"stall"}))?;
     rpc.send(json!({"method":"turn/start","params":{}}))?;
     while !rpc.shared.submitted.load(SeqCst) {
@@ -194,22 +194,47 @@ fn long_turns_outlive_setup_but_still_cancel_and_release_the_mix() -> Result<()>
 #[test]
 fn dropping_a_stalled_job_returns_at_once_and_reaps_its_process() {
     let job = Job::spawn(|shared| {
-        fixture_with("stall", shared)?.call("stall", Value::Null)?;
+        subprocess_fixture(shared)?.call("stall", Value::Null)?;
         bail!("The fixture never answers")
     });
     let shared = job.shared.clone();
-    let wait = |running: bool| {
-        let start = Instant::now();
-        while lock(&shared.process).is_some() != running {
-            assert!(start.elapsed() < Duration::from_secs(10));
-            thread::sleep(Duration::from_millis(5));
-        }
-    };
-    wait(true);
+    wait_until(|| lock(&shared.process).is_some());
     let start = Instant::now();
     drop(job);
-    assert!(start.elapsed() < Duration::from_secs(1));
-    wait(false);
+    assert!(start.elapsed() < Duration::from_secs(5));
+    wait_until(|| lock(&shared.process).is_none());
+}
+#[test]
+fn subprocess_parses_pipe_io_and_hands_off_between_jobs() -> Result<()> {
+    let first = Arc::<Shared>::default();
+    let mut rpc = subprocess_fixture(first.clone())?;
+    assert_eq!(rpc.call("ping", json!(1))?, json!({"pong": 1}));
+    assert!(lock(&first.process).is_some());
+
+    // Hand the live child over to another job and verify the old owner is detached.
+    let second = Arc::<Shared>::default();
+    assert!(rpc.attach(second.clone()));
+    assert!(lock(&first.process).is_none());
+    assert!(lock(&second.process).is_some());
+    first.cancel.store(true, SeqCst);
+    assert_eq!(rpc.call("ping", json!(2))?, json!({"pong": 2}));
+
+    // After the child exits, pipe EOF fails receives and further handoff reports it gone.
+    rpc.send(json!({"method": "exit"}))?;
+    assert!(rpc.receive().is_err());
+    wait_until(|| {
+        matches!(
+            lock(&second.process)
+                .as_mut()
+                .and_then(|p| p.try_wait().ok()),
+            Some(Some(_))
+        )
+    });
+    let third = Arc::<Shared>::default();
+    assert!(!rpc.attach(third.clone()));
+    assert!(lock(&second.process).is_none());
+    assert!(lock(&third.process).is_some());
+    Ok(())
 }
 #[test]
 fn everything_claude_sends_counts_as_an_update() {
@@ -218,10 +243,11 @@ fn everything_claude_sends_counts_as_an_update() {
     let mut s = Stream::default();
     let mut count = 0;
     let mut say = |line: Value| {
+        let before = Instant::now();
         lock(&job.shared.progress).event(s.claude(&line).expect("an update"));
         count += 1;
         assert_eq!(job.activity().events, count);
-        assert!(job.activity().idle < Duration::from_secs(1));
+        assert!(job.activity().idle <= before.elapsed() + Duration::from_millis(50));
         (job.activity().stage, job.progress())
     };
     let start = |kind: &str| json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":kind}}});

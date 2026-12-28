@@ -161,8 +161,9 @@ impl Studio {
 
 #[test]
 fn search_opens_a_thread_in_another_project_and_escape_leaves_it_running() {
+    use testkit::*;
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut s = studio(&ctx);
     s.project.name = "Midnight".into();
     s.producer.example_busy();
     let id = s.producer.id();
@@ -170,27 +171,16 @@ fn search_opens_a_thread_in_another_project_and_escape_leaves_it_running() {
     let active = s.project_index();
     assert_ne!(active, 0);
     let render = |s: &mut Studio, events| {
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(258., 580.))),
-            events,
-            ..Default::default()
-        };
+        let input = window(vec2(258., 580.), 1., events);
         let _ = ctx.run(input, |ctx| {
             CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
                 s.thread_browser(ui);
             });
         });
     };
-    let press = |key| Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
     s.open_threads();
     render(&mut s, vec![]);
-    render(&mut s, vec![press(Key::Escape)]);
+    render(&mut s, vec![key_down(Key::Escape)]);
     assert!(!s.workspace.browser);
     assert!(s.action.is_none() && s.project_at(0).1.is_running());
     s.open_threads();
@@ -198,7 +188,7 @@ fn search_opens_a_thread_in_another_project_and_escape_leaves_it_running() {
     render(&mut s, vec![]);
     render(&mut s, vec![Event::Text("NIGHT".into())]);
     assert_eq!(s.workspace.sidebar.query, "NIGHT");
-    render(&mut s, vec![press(Key::Enter)]);
+    render(&mut s, vec![key_down(Key::Enter)]);
     assert!(matches!(s.action, Some(Action::Thread(0, target)) if target == id));
     assert_eq!(
         s.project_index(),

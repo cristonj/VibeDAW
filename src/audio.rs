@@ -57,7 +57,6 @@ mod strip;
 mod timbre;
 #[cfg(target_os = "macos")]
 use mac_timing::wait as audio_wait;
-#[allow(unused_imports)]
 #[cfg(test)]
 pub use offline::export;
 #[cfg(test)]

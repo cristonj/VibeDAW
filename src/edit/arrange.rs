@@ -73,19 +73,6 @@ pub fn rename_track(p: &mut Project, i: usize, name: &str) -> Result<String> {
     p.tracks[i].name = name.into();
     done(p, "Renamed track", 0.)
 }
-/// Set the folder and colour of selected channels.
-pub fn track_style(
-    p: &mut Project,
-    ids: &[usize],
-    folder: &str,
-    tint: Option<[u8; 3]>,
-) -> Result<String> {
-    for i in tracks(p, ids)? {
-        p.tracks[i].folder = folder.into();
-        p.tracks[i].tint = tint;
-    }
-    done(p, "Styled tracks", 0.)
-}
 /// Add, replace, move or remove a cue. Replacements keep their identity.
 pub fn edit_cue(p: &mut Project, index: Option<usize>, value: Option<Cue>) -> Result<String> {
     let at = if let Some(i) = index {

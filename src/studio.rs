@@ -49,6 +49,8 @@ mod storage;
 mod tabs;
 #[cfg(windows)]
 mod taskbar;
+#[cfg(test)]
+pub(crate) mod testkit;
 mod thread_browser;
 mod thread_store;
 mod toolbar;

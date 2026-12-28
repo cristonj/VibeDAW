@@ -208,7 +208,7 @@ fn lyric_clock() -> Result<()> {
     lyrics::split_line(&mut p, 0, false)?;
     lyrics::spread(&mut p, 0, 4., 0.25)?;
     lyrics::melody(&mut p, 0, (0, 0))?;
-    let lrc = lyrics::export_lrc(&p, true);
+    let lrc = lyrics::export_lrc(&p);
     let srt = lyrics::export_srt(&p);
     lyrics::import_lrc(&mut p, &lrc)?;
     lyrics::import_srt(&mut p, &srt)?;
@@ -216,6 +216,27 @@ fn lyric_clock() -> Result<()> {
     assert!((p.cues[1].words[1].start - 2.).abs() < 0.002);
     assert_eq!(p.cues[2].text, "Hello world");
     p.validate()
+}
+#[test]
+fn subtitles_preserve_multiline_duets_and_reject_incomplete_files() -> Result<()> {
+    let mut p = song();
+    p.cues = vec![
+        Cue::new(0., "[Intro]", false),
+        Cue::new(0., "First\nSecond", true),
+        Cue::new(0., "Together", true),
+        Cue::new(4., "Next", true),
+    ]
+    .into();
+    let srt = format!("\u{feff}{}", lyrics::export_srt(&p).replace('\n', "\r\n"));
+    let lines = lyrics::read_srt(&p, &srt)?;
+    assert_eq!(lines.len(), 3);
+    assert_eq!(lines[0].text, "First\nSecond");
+    assert!((lines[0].length - 4.).abs() < 0.003);
+    assert_eq!(lines[0].length, lines[1].length);
+    assert!(lines[2].length > 0.);
+    assert!(lyrics::import_srt(&mut p, &(srt + "4\nbad times\n")).is_err());
+    assert_eq!(p.cues.len(), 4);
+    Ok(())
 }
 #[test]
 fn performance_file() -> Result<()> {

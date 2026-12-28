@@ -2,7 +2,7 @@
 use super::*;
 use crate::panel::Standing;
 use crate::providers::Provider;
-use eframe::App;
+use testkit::*;
 
 struct Desk {
     ctx: Context,
@@ -12,7 +12,7 @@ struct Desk {
 impl Desk {
     fn new(size: Vec2) -> Self {
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut s = testkit::studio(&ctx);
         s.settings_open = true;
         s.updates.example();
         s.producer.example_accounts();
@@ -20,13 +20,7 @@ impl Desk {
         Self { ctx, s, size }
     }
     fn tick(&mut self, events: Vec<Event>) -> FullOutput {
-        let input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
-            events,
-            ..Default::default()
-        };
-        let mut frame = eframe::Frame::_new_kittest();
-        self.ctx.run(input, |ctx| self.s.update(ctx, &mut frame))
+        run(&mut self.s, &self.ctx, window(self.size, 1., events))
     }
     fn open(&mut self, page: Page) -> FullOutput {
         self.s.book.page = page;
@@ -41,16 +35,8 @@ impl Desk {
         self.press(at)
     }
     fn press(&mut self, at: Rect) -> FullOutput {
-        for pressed in [true, false] {
-            self.tick(vec![
-                Event::PointerMoved(at.center()),
-                Event::PointerButton {
-                    pos: at.center(),
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
+        for events in click(at.center()) {
+            self.tick(events);
         }
         self.tick(vec![]);
         self.tick(vec![])

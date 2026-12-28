@@ -72,7 +72,7 @@ impl RackPattern {
 /// Every rack pattern in the song, in the order they were made.
 pub fn rack_patterns(p: &Project) -> Vec<RackPattern> {
     let kept = p.extensions.as_ref().and_then(|all| all.get(KEY));
-    kept.and_then(|v| serde_json::from_value(v.clone()).ok())
+    kept.and_then(|v| serde::Deserialize::deserialize(v).ok())
         .unwrap_or_default()
 }
 /// The phrases that rack patterns are made of.

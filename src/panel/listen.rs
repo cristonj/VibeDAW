@@ -196,16 +196,6 @@ pub(super) fn take_cards(actions: &mut Vec<Action>) -> Vec<ListenCard> {
     cards
 }
 
-fn bars(meter: &MeterMap, from: f32, to: f32) -> String {
-    let first = meter.bar_at(from);
-    let last = meter.bar_before(to).max(first);
-    if first == last {
-        format!("Bar {first}")
-    } else {
-        format!("Bars {first}–{last}")
-    }
-}
-
 /// One version of a passage.
 struct Heard {
     sample: Arc<Sample>,
@@ -213,7 +203,8 @@ struct Heard {
     bpm: f32,
     /// What brings it down to the quieter version.
     gain_db: f32,
-    peaks: Vec<f32>,
+    /// Pre-normalized waveform bars (0..=1), shared scale across both sides at matched gain.
+    peaks: [f32; COLUMNS],
 }
 /// Both versions of a passage, ready to loop.
 pub(crate) struct Rendered {
@@ -304,11 +295,19 @@ fn render_pair(
     clip.sample = Some(0);
     let mut track = Track::new("Comparison", Sound::Audio);
     track.clips.push(clip);
+    let raw_peaks = [peaks(&sound[0]), peaks(&sound[1])];
+    let lin_gains = gains.map(crate::audio::db);
+    let top = raw_peaks
+        .iter()
+        .zip(lin_gains)
+        .flat_map(|(p, g)| p.iter().map(move |&v| v * g))
+        .fold(1e-4_f32, f32::max);
+    let norm_peaks = [0, 1].map(|i| raw_peaks[i].map(|v| v * lin_gains[i] / top));
     let mut sound = sound.into_iter();
     let heard = [0, 1].map(|i| {
         let frames = sound.next().unwrap_or_default();
         Heard {
-            peaks: peaks(&frames),
+            peaks: norm_peaks[i],
             sample: Sample::sparse(frames, EXPORT_RATE),
             bpm: (f64::from(beats) * 60. / seconds[i]) as f32,
             gain_db: gains[i],
@@ -326,16 +325,14 @@ fn render_pair(
         heard,
     })
 }
-fn peaks(frames: &[[f32; 2]]) -> Vec<f32> {
+fn peaks(frames: &[[f32; 2]]) -> [f32; COLUMNS] {
     let n = frames.len();
-    (0..COLUMNS)
-        .map(|i| {
-            let from = (i * n / COLUMNS).min(n);
-            let to = ((i + 1) * n / COLUMNS).max(from + 1).min(n);
-            let loud = frames[from..to].iter().flatten();
-            loud.fold(0_f32, |top, v| top.max(v.abs()))
-        })
-        .collect()
+    std::array::from_fn(|i| {
+        let from = (i * n / COLUMNS).min(n);
+        let to = ((i + 1) * n / COLUMNS).max(from + 1).min(n);
+        let loud = frames[from..to].iter().flatten();
+        loud.fold(0_f32, |top, v| top.max(v.abs()))
+    })
 }
 
 /// What a card plays, apart from its words.
@@ -632,13 +629,14 @@ fn row(
     let glyph = if on { Icon::Stop } else { Icon::Play };
     let ink = if lit { FG } else { DIM };
     icon(&p, r.left_center() + vec2(15., 0.), glyph, ink);
-    let mut job = text::LayoutJob::simple_singleline(name.into(), bold(12.), ink);
-    job.wrap = text::TextWrapping::truncate_at_width(NAME - 36.);
-    let g = p.layout_job(job);
-    p.galley(
-        ink_origin(&g, r.left_center() + vec2(28., 0.), Align::Min),
-        g,
+    truncated_text(
+        &p,
+        r.left_center() + vec2(28., 0.),
+        Align::Min,
+        name,
+        bold(12.),
         ink,
+        NAME - 36.,
     );
     let wave = Rect::from_min_max(r.min + vec2(NAME, 6.), r.max - vec2(9., 6.));
     if let Some(caption) = caption {
@@ -739,7 +737,11 @@ fn one(ui: &mut Ui, key: CardKey, card: &ListenCard, desk: &mut Listening, room:
         .map(|(_, beat)| ((beat - card.from) / length).clamp(0., 1.));
     let playing = playhead.is_some();
 
-    let head = format!("{}  ·  {}", bars(room.meter, card.from, card.to), card.name);
+    let head = format!(
+        "{}  ·  {}",
+        bar_span(room.meter, card.from, card.to),
+        card.name
+    );
     let place = Label::new(title(&head, 13.))
         .truncate()
         .sense(Sense::click());
@@ -763,22 +765,13 @@ fn one(ui: &mut Ui, key: CardKey, card: &ListenCard, desk: &mut Listening, room:
         (None, None) if trouble.is_some() => Some("Click to try again".into()),
         (None, None) => Some("Click to listen".into()),
     };
-    // Both waveforms share a scale, at the matched levels they play at.
-    let gain = |h: &Heard| crate::audio::db(h.gain_db);
-    let top = rendered.as_ref().map_or(1., |r| {
-        let tops = r.heard.iter().map(|h| {
-            let top = h.peaks.iter().copied().fold(0_f32, f32::max);
-            top * gain(h)
-        });
-        tops.fold(1e-4_f32, f32::max)
-    });
     let mut chosen = None;
     let side = desk.side(key);
     ui.add_enabled_ui(excerpt.is_some(), |ui| {
         ui.spacing_mut().item_spacing.y = 4.;
         for choice in [Side::Before, Side::After] {
             let heard = rendered.as_ref().map(|r| &r.heard[choice as usize]);
-            let level = |i: usize| heard.map_or(0., |h| h.peaks[i] * gain(h) / top);
+            let level = |i: usize| heard.map_or(0., |h| h.peaks[i]);
             let on = (playing || waiting) && side == choice;
             let name = card.side_name(choice);
             if row(ui, name, on, playhead, caption.as_deref(), level).clicked() {
@@ -928,6 +921,9 @@ mod tests {
     fn a_card_waits_for_its_reply_and_then_keeps_both_checkpoints() {
         let mut card = ListenCard::new(spot(None, None), &[]);
         assert_eq!(card.name, "Chorus lift");
+        // Without a change in this turn there is nothing to play.
+        assert!(!card.pin(None, &versions(&[('b', None), ('a', None)])));
+        assert!(Excerpt::of(&card).is_none());
         // Only the version before the reply is written so far.
         assert!(!card.pin(Some(7), &versions(&[('a', None)])));
         assert!(Excerpt::of(&card).is_none());
@@ -940,13 +936,6 @@ mod tests {
         // Later edits do not move it.
         assert!(!card.pin(Some(7), &versions(&[('f', Some(7)), ('e', None)])));
         assert_eq!(refs(&card), (Some(a.as_str()), Some(d.as_str())));
-    }
-
-    #[test]
-    fn a_card_without_a_change_has_nothing_to_play() {
-        let mut card = ListenCard::new(spot(None, None), &[]);
-        assert!(!card.pin(None, &versions(&[('b', None), ('a', None)])));
-        assert!(Excerpt::of(&card).is_none());
     }
 
     #[test]
@@ -1062,6 +1051,9 @@ mod tests {
                 .fold(0_f32, f32::max);
             assert!(err < 0.0001, "audition error {err}");
         }
+        let cancelled = Progress::default();
+        cancelled.cancel();
+        assert!(render_pair(&after, &after, 0., 4., &cancelled).is_err());
         Ok(())
     }
 
@@ -1081,12 +1073,12 @@ mod tests {
         let mut desk = Listening::default();
         let excerpt = Excerpt::of(&card).unwrap();
         let wait = |desk: &mut Listening| {
-            for _ in 0..60_000 {
+            for _ in 0..12_000 {
                 let ready = desk.poll(&ctx);
                 if ready.is_some() || desk.render.is_none() {
                     return ready;
                 }
-                std::thread::sleep(Duration::from_millis(1));
+                std::thread::sleep(Duration::from_millis(5));
             }
             panic!("the comparison never ended");
         };
@@ -1117,14 +1109,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn a_cancelled_comparison_stops() {
-        let progress = Progress::default();
-        progress.cancel();
-        let song = Project::demo();
-        assert!(render_pair(&song, &song, 0., 4., &progress).is_err());
-    }
-
     /// Draws the cards of one turn and presses the middle of a caption, if any.
     fn draw(
         ctx: &Context,
@@ -1134,14 +1118,10 @@ mod tests {
         heard: Option<(CardKey, f32)>,
         press: Option<&str>,
     ) -> Vec<String> {
+        use crate::studio::testkit::{left, window};
         let meter = MeterMap::default();
         let mut run = |events| {
-            let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(300., 700.))),
-                events,
-                ..Default::default()
-            };
-            ctx.run(input, |ctx| {
+            ctx.run(window(vec2(300., 700.), 1., events), |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
                     let room = Room {
                         meter: &meter,
@@ -1169,15 +1149,7 @@ mod tests {
             let hit = out.iter().find(|(s, _)| s == caption);
             let pos = hit.unwrap_or_else(|| panic!("no {caption}")).1.center();
             for pressed in [true, false] {
-                run(vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ]);
+                run(vec![Event::PointerMoved(pos), left(pos, pressed)]);
             }
             // Away again, so that no tooltip is among the words.
             run(vec![Event::PointerGone]);

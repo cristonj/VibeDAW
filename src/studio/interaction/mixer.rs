@@ -15,21 +15,14 @@ fn mixer(width: f32, tracks: usize) -> Harness {
         .collect::<Vec<_>>();
     h.studio.select(0, None);
     h.studio.dock = Dock::Mixer;
-    for _ in 0..3 {
-        h.tick(vec![]);
-    }
+    h.settle(3);
     h
 }
 /// Where a strip's name is, not the track header's.
 fn strip(out: &FullOutput, name: &str) -> Rect {
-    let named = |s: &egui::epaint::ClippedShape| match &s.shape {
-        Shape::Text(t) if t.galley.text() == name && t.pos.y > 360. => {
-            Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()))
-        }
-        _ => None,
-    };
-    let found = out.shapes.iter().filter_map(named).next_back();
-    found.unwrap_or_else(|| panic!("no strip named {name}"))
+    let below = out.texts(name).rfind(|(_, t)| t.pos.y > 360.);
+    let (_, t) = below.unwrap_or_else(|| panic!("no strip named {name}"));
+    t.galley.mesh_bounds.translate(t.pos.to_vec2())
 }
 
 #[test]
@@ -41,9 +34,7 @@ fn the_master_stays_in_view_with_many_tracks() {
         let mut h = mixer(width, 12);
         h.scale = scale;
         h.studio.show_producer = false;
-        h.tick(vec![]);
-        h.tick(vec![]);
-        let out = h.tick(vec![]);
+        let out = h.settle(3);
         let master = strip(&out, "Master");
         assert!(
             master.right() < width && master.left() > width - 170.,
@@ -52,11 +43,8 @@ fn the_master_stays_in_view_with_many_tracks() {
         // The first strip starts at the left of the scrolled part.
         assert!(strip(&out, "Strip 0").right() < master.left());
         // The fade covers all that the scrolled part draws, up to its last pixel.
-        let clip = out.shapes.iter().rev().find_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.text() == "Strip 0" && t.pos.y > 360. => Some(s.clip_rect),
-            _ => None,
-        });
-        let clip = clip.expect("a strip");
+        let first = out.texts("Strip 0").rfind(|(_, t)| t.pos.y > 360.);
+        let clip = first.expect("a strip").0.clip_rect;
         let covered = out.shapes.iter().any(|s| match &s.shape {
             Shape::Mesh(m) => {
                 let r = m.calc_bounds();
@@ -82,8 +70,7 @@ fn the_master_stays_in_view_with_many_tracks() {
 fn dragging_a_strip_by_its_name_reorders_once_and_undoes_once() {
     let mut h = mixer(1440., 4);
     h.studio.show_producer = false;
-    h.tick(vec![]);
-    let out = h.tick(vec![]);
+    let out = h.settle(2);
     let from = strip(&out, "Strip 2").center();
     let to = strip(&out, "Strip 0").center() - vec2(40., 0.);
     let names = |h: &Harness| {
@@ -110,10 +97,7 @@ fn the_clip_light_stays_on_until_it_is_clicked() {
     l.tracks[1] = [1.2, 0.3];
     let ids: Vec<_> = h.studio.project.tracks.iter().map(|t| t.id.0).collect();
     h.studio.meters.hear(ids.iter().copied(), &l, 0.02);
-    for _ in 0..200 {
-        h.tick(vec![]);
-    }
-    let out = h.tick(vec![]);
+    let out = h.settle(201);
     let number = strip(&out, "+1.6").center();
     h.click_at(number);
     assert!(!h.studio.meters.track(ids[1]).over());
@@ -123,16 +107,12 @@ fn the_clip_light_stays_on_until_it_is_clicked() {
 fn the_master_lane_is_drawn_like_any_other() {
     let mut h = mixer(1440., 3);
     h.studio.show_producer = false;
-    h.tick(vec![]);
-    let out = h.tick(vec![]);
+    let out = h.settle(2);
     let fader = strip(&out, "Master").center() + vec2(-6., 80.);
-    h.pointer_click(fader, PointerButton::Secondary);
+    h.right_click(fader);
     h.click("Edit automation");
     assert!(h.studio.lane.master && h.studio.dock == Dock::Automation);
-    for _ in 0..3 {
-        h.tick(vec![]);
-    }
-    let out = h.tick(vec![]);
+    let out = h.settle(4);
     let place = strip(&out, "−24.0 dB").right_center() + vec2(300., 0.);
     h.click_at(place);
     let lane = h.studio.project.master_automation.lanes().next().unwrap();
@@ -157,9 +137,7 @@ fn the_pencil_draws_in_one_undo_step_and_other_lanes_open_by_name() {
         .lane_mut(AutomationTarget::Pan);
     pan.points = vec![AutomationPoint::new(0., 0.5)].into();
     h.studio.open_automation(0, AutomationTarget::Volume);
-    for _ in 0..3 {
-        h.tick(vec![]);
-    }
+    h.settle(3);
     let before = h.studio.project.clone();
     h.key(Key::B);
     assert!(h.studio.lane.pencil && h.studio.pen == Default::default());
@@ -179,9 +157,7 @@ fn the_pencil_draws_in_one_undo_step_and_other_lanes_open_by_name() {
     assert!(*left == before);
     // The faint pan curve ends in its name at the right of the graph.
     let out = h.tick(vec![]);
-    let names = Harness::spots(&out, "Pan");
-    let name = names.iter().max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
-    h.click_at(*name);
+    h.click_at(out.spot("Pan", |p| -p.x));
     assert_eq!(h.studio.lane.target(), AutomationTarget::Pan);
     assert!(h.studio.project == before);
 }
@@ -217,12 +193,10 @@ fn dragging_an_effect_in_the_rack_matches_the_menu_and_undoes_once() {
         slots.map(|s| s.name.clone()).collect::<Vec<_>>()
     };
     let row = |h: &mut Harness, name: &str| {
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
-        let ink = Harness::ink(&h.tick(vec![]), name);
+        h.settle(3);
+        let ink = h.tick(vec![]).ink(name);
         // The handle is left of the switch.
-        let left = Harness::ink(&h.tick(vec![]), "1   Keys").left();
+        let left = h.tick(vec![]).ink("1   Keys").left();
         pos2(left - 54., ink.center().y)
     };
     let from = row(&mut h, "4   Reverb");
@@ -244,26 +218,22 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
     for width in [800., 1000., 1440., 1900.] {
         let mut h = Harness::new(width, 1.);
         h.studio.show_producer = false;
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
+        h.settle(3);
         let above = h.studio.volume_above;
         assert_eq!(above, width > 1200., "{width} {:?}", h.ctx.screen_rect());
         // The slider's place: beside Saved above, beside the level below.
         let out = h.tick(vec![]);
         let rail = if above {
-            let next = Harness::ink(&out, "Save").left() - 26.;
+            let next = out.ink("Save").left() - 26.;
             pos2(next - 116., 24.)
         } else {
-            let level = Harness::ink(&out, "−∞ dBFS");
+            let level = out.ink("−∞ dBFS");
             pos2(level.left() - 166., level.center().y)
         };
         let before = h.studio.project.master_db;
         h.drag(rail, rail - vec2(18., 0.));
         assert!(h.studio.project.master_db < before - 6., "{width}");
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
+        h.settle(3);
         h.undo();
         assert_eq!(h.studio.project.master_db, before);
         // The speaker is left of the slider and leaves the song alone.
@@ -278,7 +248,7 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
         h.tick(vec![]);
         h.click("−6 dB");
         assert_eq!(h.studio.project.master_db, -6., "{width}");
-        let number = Harness::ink(&h.tick(vec![]), "Master volume");
+        let number = h.tick(vec![]).ink("Master volume");
         let star = pos2(number.left() + 287., number.center().y);
         h.click_at(star);
         assert_eq!(h.studio.producer.studio_prefs().volumes, [-6.], "{width}");
@@ -293,22 +263,15 @@ fn the_master_volume_is_in_view_at_every_width_and_the_loop_resets_in_one_click(
     h.studio.show_producer = false;
     let whole = h.studio.project.whole();
     h.studio.loop_whole_song();
-    let shown = |out: &FullOutput| {
-        out.shapes
-            .iter()
-            .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Whole song"))
-    };
     h.tick(vec![]);
-    assert!(!shown(&h.tick(vec![])), "nothing to reset");
+    assert!(!h.tick(vec![]).shows("Whole song"), "nothing to reset");
     h.studio.project.loop_end = 8.;
     h.studio.selected_range = Some((4., 8.));
-    for _ in 0..3 {
-        h.tick(vec![]);
-    }
+    h.settle(3);
     h.click("Whole song");
     let p = &h.studio.project;
     assert_eq!((p.loop_start, p.loop_end), whole);
-    assert!(h.studio.selected_range.is_none() && !shown(&h.tick(vec![])));
+    assert!(h.studio.selected_range.is_none() && !h.tick(vec![]).shows("Whole song"));
 }
 
 #[test]
@@ -318,9 +281,7 @@ fn the_highest_level_stays_clear_of_the_keys_above_it() {
         h.size.y = height;
         h.tick(vec![]);
         if tall {
-            let key = Id::new(("dock", h.studio.workspace.id, h.studio.panes.collapsed));
-            let dock = containers::panel::PanelState::load(&h.ctx, key).unwrap();
-            let edge = dock.rect.center_top();
+            let edge = h.dock().center_top();
             h.drag(edge, edge - vec2(0., 200.));
         }
         let mut levels = crate::audio::Levels::default();
@@ -328,9 +289,8 @@ fn the_highest_level_stays_clear_of_the_keys_above_it() {
         (levels.mix, levels.over) = ([0.5; 2], 0.5);
         let ids: Vec<_> = h.studio.project.tracks.iter().map(|t| t.id.0).collect();
         h.studio.meters.hear(ids.into_iter(), &levels, 0.02);
-        h.tick(vec![]);
-        let out = h.tick(vec![]);
-        let all = |text: &str| Harness::spots(&out, text);
+        let out = h.settle(2);
+        let all = |text: &str| out.spots(text);
         let numbers = all("−6.0");
         assert_eq!(numbers.len(), 4, "{height}");
         // The face behind a number over 0 dB is 13 points high.

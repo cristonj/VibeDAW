@@ -23,12 +23,9 @@ impl Roll {
         h.studio.length = 0.5;
         h.studio.pen = pen;
         (h.studio.pitch_top, h.studio.roll_focus) = (67, true);
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
-        let out = h.tick(vec![]);
-        let (c, b) = (Harness::ink(&out, "C4"), Harness::ink(&out, "B3"));
-        let bars = ["1.1", "2.1"].map(|bar| Harness::ink(&out, bar).left());
+        let out = h.settle(4);
+        let (c, b) = (out.ink("C4"), out.ink("B3"));
+        let bars = ["1.1", "2.1"].map(|bar| out.ink(bar).left());
         let scale = vec2((bars[1] - bars[0]) / 4., b.center().y - c.center().y);
         let zero = pos2(c.left() + 47., c.center().y);
         h.studio.history.finish();
@@ -40,30 +37,12 @@ impl Roll {
     fn button(&mut self, pos: Pos2, button: PointerButton, pressed: bool, modifiers: Modifiers) {
         self.h.tick(vec![
             Event::PointerMoved(pos),
-            Event::PointerButton {
-                pos,
-                button,
-                pressed,
-                modifiers,
-            },
+            mouse(pos, button, pressed, modifiers),
         ]);
     }
     fn stroke(&mut self, button: PointerButton, modifiers: Modifiers, points: &[(f32, i32)]) {
         let points: Vec<_> = points.iter().map(|&(b, p)| self.at(b, p)).collect();
-        self.h.tick(vec![Event::PointerMoved(points[0])]);
-        self.button(points[0], button, true, modifiers);
-        for &p in &points[1..] {
-            // The held keys come with every frame.
-            let key = Event::Key {
-                key: Key::F20,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers,
-            };
-            self.h.tick(vec![Event::PointerMoved(p), key]);
-        }
-        self.button(*points.last().unwrap(), button, false, modifiers);
+        self.h.stroke(button, modifiers, &points);
         self.h.tick(vec![]);
     }
     fn draw(&mut self, points: &[(f32, i32)]) {
@@ -147,7 +126,7 @@ fn chords_land_in_the_key_and_escape_takes_them_back() {
     let pitches = |r: &Roll| r.notes().iter().map(|n| n.1).collect::<Vec<_>>();
     assert_eq!(pitches(&r), [62, 65, 69]);
     let out = r.h.tick(vec![]);
-    let chord = Harness::ink(&out, "Dm");
+    let chord = out.ink("Dm");
     assert!(chord.left() > r.at(1., 62).x && chord.right() < r.at(1.5, 62).x);
     assert_eq!(r.h.studio.notes_selected.len(), 3);
     // In key, the arrows move the chord by steps of the scale.
@@ -155,8 +134,8 @@ fn chords_land_in_the_key_and_escape_takes_them_back() {
     r.h.key(Key::ArrowUp);
     assert_eq!(pitches(&r), [64, 67, 71]);
     let out = r.h.tick(vec![]);
-    assert!(Harness::spots(&out, "Dm").is_empty());
-    Harness::ink(&out, "Em");
+    assert!(out.spots("Dm").is_empty());
+    out.ink("Em");
     r.h.key(Key::ArrowDown);
     assert_eq!(pitches(&r), [62, 65, 69]);
     let at = r.at(4.1, 60);
@@ -180,7 +159,7 @@ fn articulation_choices_fit_on_one_line_and_still_select() {
     h.click("Normal");
     let out = h.tick(vec![]);
     for name in ["Staccato", "Pizzicato"] {
-        let label = Harness::ink(&out, name);
+        let label = out.ink(name);
         assert!(label.height() < 20., "{name} wrapped: {label:?}");
     }
     h.click("Pizzicato");
@@ -192,7 +171,7 @@ fn articulation_choices_fit_on_one_line_and_still_select() {
     );
     h.click("Pizzicato");
     h.key(Key::Escape);
-    assert!(Harness::spots(&h.tick(vec![]), "Staccato").is_empty());
+    assert!(h.tick(vec![]).spots("Staccato").is_empty());
 }
 
 #[test]
@@ -234,7 +213,7 @@ fn the_eraser_never_writes_and_escape_restores_the_next_length() {
     let points = [1.1, 1.8, 3.4].map(|beat| r.at(beat, 60));
     r.button(points[0], PointerButton::Primary, true, Modifiers::NONE);
     for p in &points[1..] {
-        r.h.tick(vec![Event::PointerMoved(*p)]);
+        r.h.hover(*p);
     }
     assert!(r.h.studio.length > 0.5);
     r.h.key(Key::Escape);
@@ -272,16 +251,12 @@ fn wheel_on_an_existing_note_survives_toolbar_writeback() {
     r.h.studio.selected_mut().unwrap().add(60, 1., 1., 0.5);
     r.h.tick(vec![]);
     let at = r.at(1.5, 60);
-    r.h.tick(vec![Event::PointerMoved(at)]);
+    r.h.hover(at);
     r.button(at, PointerButton::Primary, true, Modifiers::NONE);
     let at = r.at(2.5, 60);
-    r.h.tick(vec![Event::PointerMoved(at)]);
+    r.h.hover(at);
     assert!(r.h.studio.note_drag.is_some());
-    r.h.tick(vec![Event::MouseWheel {
-        unit: MouseWheelUnit::Point,
-        delta: vec2(0., 80.),
-        modifiers: Modifiers::NONE,
-    }]);
+    r.h.tick(vec![wheel(80., Modifiers::NONE)]);
     r.button(at, PointerButton::Primary, false, Modifiers::NONE);
     assert!(r.h.studio.selected().unwrap().notes[0].velocity > 0.5);
 }
@@ -307,15 +282,9 @@ fn alt_drags_a_copy_and_the_wheel_sets_the_velocity() {
     let before = r.h.studio.velocity;
     r.button(at, PointerButton::Primary, true, Modifiers::NONE);
     for _ in 0..2 {
-        r.h.tick(vec![Event::MouseWheel {
-            unit: MouseWheelUnit::Point,
-            delta: vec2(0., 80.),
-            modifiers: Modifiers::NONE,
-        }]);
+        r.h.tick(vec![wheel(80., Modifiers::NONE)]);
     }
-    for _ in 0..20 {
-        r.h.tick(vec![]);
-    }
+    r.h.settle(20);
     r.button(at, PointerButton::Primary, false, Modifiers::NONE);
     let last = r.h.studio.selected().unwrap().notes[2];
     assert!(last.velocity > before + 0.05, "{}", last.velocity);

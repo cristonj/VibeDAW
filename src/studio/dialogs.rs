@@ -290,6 +290,20 @@ pub(crate) fn studio_window(
         *open = false;
     }
 }
+/// The name a small window asks for, ready to type in. True once Enter ends it.
+pub(super) fn name_field(ui: &mut Ui, name: &mut String, limit: usize) -> bool {
+    let field = ui.add(input_box(
+        TextEdit::singleline(name)
+            .hint_text(RichText::new("Name").color(DIM))
+            .char_limit(limit)
+            .desired_width(302.),
+        false,
+    ));
+    if ui.memory(|m| m.focused().is_none()) && !field.lost_focus() {
+        field.request_focus();
+    }
+    field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
+}
 
 impl Studio {
     pub(super) fn dialogs(&mut self, ctx: &Context) {

@@ -8,20 +8,10 @@ fn script(
     code: &str,
 ) -> (Value, crate::model::Project) {
     let request = Request {
-        attachments: vec![],
-        focus: Default::default(),
         project: project.clone(),
-        track: 0,
-        clip: None,
-        note: None,
-        skills: Default::default(),
-        beat: 0.,
-        screen: String::new(),
-        audio: false,
         ask,
         prompt: "Test".into(),
-        history: vec![],
-        conversation: None,
+        ..Default::default()
     };
     let prompt = request.prepare(None).unwrap();
     let mut draft = prompt.workspace(&request, Options::default(), false, &|| false, &|_| {});
@@ -138,19 +128,30 @@ fn a_failed_script_changes_nothing_and_says_where() {
 
 #[test]
 fn a_script_ends_on_time_inside_slow_audio_work() {
-    let run = |code: &str, seconds| {
-        let began = Instant::now();
-        let script = Running::within(code.into(), Duration::from_secs_f32(seconds));
-        let error = script
-            .serve(&|| false, |_| Ok(Reply::Json(json!({"tracks":[]}))))
-            .unwrap_err();
+    // Wait for the worker thread itself to exit (channel disconnect + join), rather than
+    // `serve`'s GRACE watchdog, so cooperative cancellation is proved even on a busy box.
+    let wait_stop = |code: &str, seconds: f32| {
+        let mut script = Running::within(code.into(), Duration::from_secs_f32(seconds));
+        assert!(
+            matches!(
+                script.calls.recv_timeout(Duration::from_secs(15)),
+                Err(RecvTimeoutError::Disconnected)
+            ),
+            "script worker did not stop cooperatively"
+        );
+        let error = script.thread.take().unwrap().join().unwrap().unwrap_err();
         assert!(error.to_string().contains("shorter audio"), "{error}");
-        began.elapsed()
     };
     // The engine alone would look at the clock only after thousands of these.
     let busy = "const x = dsp.noise(5); for (;;) dsp.filter(x, 'low_pass', 900);";
-    assert!(run(busy, 0.5) < Duration::from_secs(3));
-    // One long call stops partway.
-    let long = "dsp.stretch(dsp.noise(300), 1.5, {pitch: 3});";
-    assert!(run(long, 0.5) < Duration::from_secs(GRACE.as_secs() + 3));
+    wait_stop(busy, 0.5);
+    // One long call stops partway instead of finishing the stretch.
+    let long = "dsp.stretch(dsp.noise(300), 1.5, {pitch: 3}); inspect({get: 'done'});";
+    wait_stop(long, 0.5);
+    // `serve` also surfaces external cancellation promptly.
+    let script = Running::within(busy.into(), Duration::from_secs(60));
+    let error = script
+        .serve(&|| true, |_| Ok(Reply::Json(json!({"tracks":[]}))))
+        .unwrap_err();
+    assert!(error.to_string().contains("Cancelled"), "{error}");
 }

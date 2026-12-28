@@ -193,9 +193,7 @@ impl Provider {
         if let Some(path) = env::var_os(format!("VIBE_{}", name.replace('-', "_").to_uppercase())) {
             candidates.push(PathBuf::from(path));
         }
-        let mut dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-            .filter(|p| p.is_absolute())
-            .collect();
+        let mut dirs = abs_path_dirs();
         if let Some(home) = env::home_dir() {
             dirs.push(home.join(".local/bin"));
         }
@@ -314,6 +312,21 @@ pub(crate) fn desktop_bins() -> Vec<PathBuf> {
 #[cfg(not(unix))]
 pub(crate) fn desktop_bins() -> Vec<PathBuf> {
     Vec::new()
+}
+pub(super) fn abs_path_dirs() -> Vec<PathBuf> {
+    env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|p| p.is_absolute())
+        .collect()
+}
+pub(super) fn valid_model_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.contains(char::is_control)
+}
+fn check_idle(provider: Provider) -> Result<()> {
+    ensure!(
+        !crate::updates::installing(provider),
+        "This client is updating. Try again when it finishes."
+    );
+    Ok(())
 }
 fn t3_client_dir(home: &Path) -> Option<PathBuf> {
     let platform = match env::consts::OS {
@@ -468,34 +481,30 @@ impl Job {
         expected: Option<Connected>,
         options: Options,
     ) -> Self {
-        Self::spawn(move |shared| {
-            ensure!(
-                !crate::updates::installing(provider),
-                "This client is updating. Try again when it finishes."
-            );
-            match request {
-                Some(request) => {
-                    lock(&shared.steering).connecting =
-                        provider != Provider::Claude && provider.port().is_none();
-                    session::send(provider, shared, request, expected.as_ref(), options)
-                }
-                None if provider.external() => Self::discover(provider, Setup::default(), shared),
-                None if provider == Provider::Claude => {
-                    claude::sign_in(&shared).map(Output::Connected)
-                }
-                None => connect(
+        Self::spawn(move |shared| match request {
+            Some(request) => {
+                check_idle(provider)?;
+                lock(&shared.steering).connecting =
+                    provider != Provider::Claude && provider.port().is_none();
+                session::send(provider, shared, request, expected.as_ref(), options)
+            }
+            None if provider.external() => Self::discover(provider, Setup::default(), shared),
+            None if provider == Provider::Claude => {
+                check_idle(provider)?;
+                claude::sign_in(&shared).map(Output::Connected)
+            }
+            None => {
+                check_idle(provider)?;
+                connect(
                     &mut Rpc::configured(provider, shared, false)?,
                     provider,
                     true,
-                ),
+                )
             }
         })
     }
     fn discover(p: Provider, setup: Setup, shared: Arc<Shared>) -> Result<Output> {
-        ensure!(
-            !crate::updates::installing(p),
-            "This client is updating. Try again when it finishes."
-        );
+        check_idle(p)?;
         let mut connected = if p.port().is_some() {
             local::connect(p, &setup, &shared)?
         } else {
@@ -512,13 +521,10 @@ impl Job {
     /// login: without a saved sign-in, or without the client, this yields `Output::SignedOut`.
     pub fn resume(provider: Provider) -> Self {
         Self::spawn(move |shared| {
-            ensure!(
-                !crate::updates::installing(provider),
-                "This client is updating. Try again when it finishes."
-            );
             if provider.external() {
                 return resumed(Self::discover(provider, Setup::default(), shared));
             }
+            check_idle(provider)?;
             if provider == Provider::Claude {
                 return resumed(claude::connect().map(Output::Connected));
             }
@@ -678,6 +684,8 @@ struct Rpc {
     answer: String,
     stream: progress::Stream,
     meter: ledger::Meter,
+    #[cfg(test)]
+    mock_alive: Option<Arc<AtomicBool>>,
 }
 impl Drop for Rpc {
     fn drop(&mut self) {
@@ -699,21 +707,17 @@ impl Rpc {
         let cmd = command(provider, &exe, dir.path(), web)?;
         Self::launch(cmd, dir, shared)
     }
-    fn launch(mut cmd: Command, dir: TempDir, shared: Arc<Shared>) -> Result<Self> {
-        ensure!(!shared.cancel.load(SeqCst), "Cancelled");
-        let lease = session_lease(dir.path())?;
-        let mut process = cmd.spawn().context("Could not start provider CLI")?;
-        // A stalled client can fill the OS pipe while receiving a WAV. Keep cancellation
-        // and the deadline independent of both directions of stdio.
-        let mut stdin = process.stdin.take().unwrap();
+    fn from_parts(
+        dir: TempDir,
+        lease: fs::File,
+        shared: Arc<Shared>,
+        lines: Receiver<Value>,
+        mut write: impl FnMut(&Value) -> bool + Send + 'static,
+    ) -> Result<Self> {
         let (input, writes) = mpsc::sync_channel::<(Value, Arc<Shared>)>(16);
         thread::spawn(move || {
             for (msg, job) in writes {
-                let Ok(mut bytes) = serde_json::to_vec(&msg) else {
-                    break;
-                };
-                bytes.push(b'\n');
-                if stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_err() {
+                if !write(&msg) {
                     break;
                 }
                 if is_prompt(&msg) {
@@ -722,6 +726,31 @@ impl Rpc {
                 }
             }
         });
+        let rpc = Self {
+            input,
+            lines,
+            _lease: lease,
+            dir,
+            deadline: Instant::now() + SETUP,
+            shared,
+            seq: 0,
+            root_thread: None,
+            answer: String::new(),
+            stream: Default::default(),
+            meter: Default::default(),
+            #[cfg(test)]
+            mock_alive: None,
+        };
+        rpc.check()?;
+        Ok(rpc)
+    }
+    fn launch(mut cmd: Command, dir: TempDir, shared: Arc<Shared>) -> Result<Self> {
+        ensure!(!shared.cancel.load(SeqCst), "Cancelled");
+        let lease = session_lease(dir.path())?;
+        let mut process = cmd.spawn().context("Could not start provider CLI")?;
+        // A stalled client can fill the OS pipe while receiving a WAV. Keep cancellation
+        // and the deadline independent of both directions of stdio.
+        let mut stdin = process.stdin.take().unwrap();
         let stdout = process.stdout.take().unwrap();
         // Cancelling from here on kills the process directly. `check` covers the gap since spawn.
         *lock(&shared.process) = Some(process);
@@ -743,21 +772,34 @@ impl Rpc {
                 }
             }
         });
-        let rpc = Self {
-            input,
-            lines,
-            _lease: lease,
-            dir,
-            deadline: Instant::now() + SETUP,
-            shared,
-            seq: 0,
-            root_thread: None,
-            answer: String::new(),
-            stream: Default::default(),
-            meter: Default::default(),
+        Self::from_parts(dir, lease, shared, lines, move |msg| {
+            let Ok(mut bytes) = serde_json::to_vec(msg) else {
+                return false;
+            };
+            bytes.push(b'\n');
+            stdin.write_all(&bytes).and_then(|_| stdin.flush()).is_ok()
+        })
+    }
+    fn attach(&mut self, shared: Arc<Shared>) -> bool {
+        let alive = match lock(&self.shared.process).take() {
+            Some(mut process) => {
+                let alive = matches!(process.try_wait(), Ok(None));
+                *lock(&shared.process) = Some(process);
+                alive
+            }
+            None => {
+                #[cfg(test)]
+                {
+                    self.mock_alive
+                        .as_ref()
+                        .is_some_and(|alive| alive.load(SeqCst))
+                }
+                #[cfg(not(test))]
+                false
+            }
         };
-        rpc.check()?;
-        Ok(rpc)
+        self.shared = shared;
+        alive
     }
     fn stage(&self, stage: &'static str) {
         lock(&self.shared.progress).stage(stage);

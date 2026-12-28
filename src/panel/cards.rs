@@ -209,13 +209,7 @@ pub(super) fn changes(
                             continue;
                         };
                         let ink = track_ink(tint(t.tint, color(region.track)));
-                        let first = project.meter.bar_at(region.start);
-                        let last = project.meter.bar_before(region.end).max(first);
-                        let bars = if first == last {
-                            format!("Bar {first}")
-                        } else {
-                            format!("Bars {first}–{last}")
-                        };
+                        let bars = bar_span(&project.meter, region.start, region.end);
                         if chip(ui, &t.name, ink)
                             .on_hover_text(format!("{bars} · Go there"))
                             .clicked()

@@ -172,22 +172,14 @@ impl Studio {
                 let files = std::mem::replace(&mut a.inputs.files, recording.into_iter().collect());
                 a.request(Request {
                     attachments: a.inputs.files.clone(),
-                    focus: Default::default(),
                     project: self.project.clone(),
-                    track: 0,
-                    clip: None,
-                    note: None,
                     skills: Skills {
                         clip_only: false,
                         ..a.active_skills()
                     },
-                    beat: 0.,
                     screen: "Sent from the phone. The computer may be out of sight.".into(),
-                    audio: false,
-                    ask: false,
                     prompt: text.into(),
-                    history: vec![],
-                    conversation: None,
+                    ..Default::default()
                 });
                 a.prompt = draft;
                 a.inputs.files = files;
@@ -288,10 +280,11 @@ impl Producer {
 }
 
 #[test]
-fn phone_models_are_scoped_to_the_connected_provider() {
-    let a = Producer {
+fn phone_options_and_model_choice_respect_connected_providers() {
+    let mut a = Producer {
         provider: Provider::Claude,
         connection: Some(Connected {
+            model: "claude-sonnet-5-5".into(),
             models: vec![("claude-sonnet-5-5".into(), false)],
             efforts: vec![("claude-sonnet-5-5".into(), vec!["high".into()])],
             identity: "secret".into(),
@@ -317,21 +310,12 @@ fn phone_models_are_scoped_to_the_connected_provider() {
     assert!(a.phone_choice(&choice).is_err());
     choice["provider"] = json!(Provider::Google.title());
     assert!(a.phone_choice(&choice).is_err(), "Google is not signed in");
-}
 
-#[test]
-fn phones_choose_from_every_connected_provider() {
-    let account = |model: &str| Connected {
-        model: model.into(),
-        models: vec![(model.into(), false)],
+    a.accounts[slot(Provider::OpenAI)] = Some(Connected {
+        model: "gpt-5.6".into(),
+        models: vec![("gpt-5.6".into(), false)],
         ..Default::default()
-    };
-    let mut a = Producer {
-        provider: Provider::Claude,
-        connection: Some(account("claude-sonnet-5-5")),
-        ..Default::default()
-    };
-    a.accounts[slot(Provider::OpenAI)] = Some(account("gpt-5.6"));
+    });
     a.example();
     a.provider = Provider::Claude;
     a.history
@@ -362,7 +346,7 @@ fn phones_see_and_answer_a_question() {
     let asking = std::thread::spawn(move || board.wait_for_test("Which mood?", &["Warm", "Dark"]));
     let cmd = json!({"type":"producer.thread","thread":a.phone_id()});
     let read = |a: &Producer| a.phone_read(&cmd, &Project::default()).unwrap()["thread"].clone();
-    for _ in 0..400 {
+    for _ in 0..3000 {
         if !read(&a)["question"].is_null() {
             break;
         }

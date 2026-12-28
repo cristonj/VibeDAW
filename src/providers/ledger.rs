@@ -219,6 +219,20 @@ pub(super) fn note(provider: Provider, model: &str, spent: Spent) {
         let _ = store(&path, day, row);
     }
 }
+/// Records a finished (or partially spent) turn with elapsed time.
+pub(super) fn finish(
+    provider: Provider,
+    model: &str,
+    started: Instant,
+    ok: bool,
+    mut spent: Spent,
+) {
+    if ok || spent.tokens() > 0 {
+        spent.turns = 1;
+        spent.seconds = started.elapsed().as_secs();
+        note(provider, model, spent);
+    }
+}
 
 #[test]
 fn turns_are_counted_once_however_a_client_reports_them() {

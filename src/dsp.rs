@@ -2,7 +2,6 @@
 //! device callback. Functions are pure and deterministic, take stereo frames
 //! with their sample rate, and poll `cancel` often enough to stop within a
 //! fraction of a second.
-#![allow(dead_code)]
 pub mod analysis;
 pub mod drums;
 pub mod live;

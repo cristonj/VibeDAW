@@ -113,7 +113,7 @@ impl Studio {
                             ui.spinner();
                             ui.add(
                                 Label::new(title(
-                                    &format!(
+                                    format!(
                                         "{} of {}   ·   {}",
                                         batch.rows.len() + 1,
                                         batch.total,

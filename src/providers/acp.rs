@@ -79,6 +79,19 @@ pub(super) fn choose(
     );
     Ok(())
 }
+pub(super) fn apply_effort(
+    rpc: &mut Rpc,
+    catalog: &mut Value,
+    id: &str,
+    model: &str,
+    effort: &str,
+    model_changed: &'static str,
+) -> Result<()> {
+    choose(rpc, catalog, id, "thought_level", effort)
+        .context("Selected reasoning effort is unavailable. Reconnect to refresh the list.")?;
+    ensure!(current_model(catalog) == model, "{model_changed}");
+    Ok(())
+}
 pub(super) fn prompt(
     s: &mut Session,
     r: Request,

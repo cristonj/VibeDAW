@@ -22,7 +22,7 @@ use actions::Action;
 pub(crate) mod sample_catalog;
 mod sample_render;
 pub(crate) mod sample_sources;
-mod sampling;
+pub(crate) mod sampling;
 #[cfg(test)]
 mod tests;
 pub use context::{INSTRUCTIONS, Prompt};
@@ -30,9 +30,14 @@ pub mod memory;
 pub mod skills;
 pub use skills::Skills;
 
+pub(crate) fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 const AUTOMATION_BUDGET: usize = 4096;
 const POINTS_PER_EDIT: usize = 1024;
 
+#[cfg(test)]
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Reply {
@@ -287,6 +292,7 @@ impl Proposal {
             &mut sampling::Sampler::new(&|| false, &|_| {}),
         )
     }
+    #[cfg(test)]
     fn parse_scoped(
         raw: &str,
         source: &Project,
@@ -310,12 +316,31 @@ impl Proposal {
             },
             Err(e) => bail!("Cue returned an invalid proposal ({e}). No edits applied."),
         };
+        Self::apply_edits(
+            reply.message,
+            reply.edits,
+            reply.actions,
+            source,
+            ask,
+            scope,
+            sampler,
+        )
+    }
+    fn apply_edits(
+        message: String,
+        edits: Vec<serde_json::Value>,
+        actions: Vec<Action>,
+        source: &Project,
+        ask: bool,
+        scope: &Scope,
+        sampler: &mut sampling::Sampler<'_>,
+    ) -> Result<Self> {
         ensure!(
-            reply.edits.len() <= 2048 && reply.message.len() <= 16384,
+            edits.len() <= 2048 && message.len() <= 16384,
             "Response too large"
         );
         ensure!(
-            !ask || reply.edits.is_empty(),
+            !ask || edits.is_empty(),
             "Cue tried to edit in Ask mode. Nothing was changed."
         );
         let mut p = source.clone();
@@ -639,7 +664,7 @@ impl Proposal {
             changes.push(detail);
             Ok(())
         };
-        for (index, value) in reply.edits.into_iter().enumerate() {
+        for (index, value) in edits.into_iter().enumerate() {
             apply(value).map_err(|e| anyhow::anyhow!("edit[{index}]: {e:#}"))?;
         }
         crate::edit::sync_links(source, &mut p);
@@ -654,17 +679,16 @@ impl Proposal {
         }
         sampler.credit(&mut p);
         p.validate()?;
-        for action in &reply.actions {
+        for action in &actions {
             action.validate(&p)?;
         }
         Ok(Self {
             base: source.clone(),
             project: p,
-            message: reply.message,
+            message,
             changes,
             checks: vec![],
-            actions: reply
-                .actions
+            actions: actions
                 .into_iter()
                 .filter(|a| !ask || a.read_only())
                 .collect(),
@@ -699,9 +723,11 @@ pub struct MessageFocus {
 }
 
 /// Short description of the DAW selection attached to a message.
-pub fn focus_label(
+pub(crate) fn focus_label_parts(
     project: &Project,
-    focus: &EditorFocus,
+    clips: &std::collections::BTreeSet<(usize, usize)>,
+    notes: &std::collections::BTreeSet<usize>,
+    range: Option<(f32, f32)>,
     track: usize,
     clip: Option<usize>,
 ) -> String {
@@ -709,27 +735,22 @@ pub fn focus_label(
         return String::new();
     };
     let meter = &project.meter;
-    let bars = focus
-        .range
-        .map(|(a, b)| format!("Bars {}–{}", meter.bar_at(a), meter.bar_before(b)));
-    let count =
-        focus.clips.len() + usize::from(clip.is_some_and(|j| !focus.clips.contains(&(track, j))));
+    let bars = range.map(|(a, b)| format!("Bars {}–{}", meter.bar_at(a), meter.bar_before(b)));
+    let count = clips.len() + usize::from(clip.is_some_and(|j| !clips.contains(&(track, j))));
     let mut parts = Vec::new();
     if let Some(bars) = bars {
         parts.push(bars);
     }
     if count > 1 {
         parts.push(format!("{count} clips"));
-    } else if let Some((i, j)) = clip
-        .map(|j| (track, j))
-        .or_else(|| focus.clips.first().copied())
+    } else if let Some((i, j)) = clip.map(|j| (track, j)).or_else(|| clips.first().copied())
         && let Some(track) = project.tracks.get(i)
         && let Some(c) = track.clips.get(j)
     {
         parts.push(format!("{} · {}", track.name, c.name));
     }
-    if focus.notes.len() > 1 {
-        parts.push(format!("{} notes", focus.notes.len()));
+    if notes.len() > 1 {
+        parts.push(format!("{} notes", notes.len()));
     }
     if parts.is_empty() {
         parts.push(t.name.clone());
@@ -737,7 +758,24 @@ pub fn focus_label(
     parts.join(" · ")
 }
 
-#[derive(Clone)]
+/// Short description of the DAW selection attached to a message.
+pub fn focus_label(
+    project: &Project,
+    focus: &EditorFocus,
+    track: usize,
+    clip: Option<usize>,
+) -> String {
+    focus_label_parts(
+        project,
+        &focus.clips,
+        &focus.notes,
+        focus.range,
+        track,
+        clip,
+    )
+}
+
+#[derive(Clone, Default)]
 pub struct Request {
     pub attachments: Vec<attachments::File>,
     pub focus: EditorFocus,

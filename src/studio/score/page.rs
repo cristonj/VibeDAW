@@ -392,48 +392,17 @@ impl Pen<'_> {
             self.line(pos2(x, first), pos2(x, end), wide + 0.1, shade);
             self.line(pos2(x, first), pos2(x, end), wide, color);
         }
-        let r = 0.64 * u;
-        let edge = Stroke::new((0.11 * u).max(1.), Color32::from_rgb(20, 22, 26));
-        let finger = |finger: u8, at: Pos2| {
-            if finger > 0 {
-                self.center(self.bold(&finger.to_string(), 1.3, BASE), at.x, at.y);
-            }
+        let look = Fingers {
+            fill: tint,
+            number: BASE,
+            edge: Some(Stroke::new(
+                (0.11 * u).max(1.),
+                Color32::from_rgb(20, 22, 26),
+            )),
+            thin: (u * 0.15).max(1.),
+            mute: self.soft,
         };
-        let barre = d.barre();
-        if let Some((fret, a, b)) = barre {
-            let bar = Rect::from_x_y_ranges(
-                across(b) - r..=across(a) + r,
-                down(fret) - r..=down(fret) + r,
-            );
-            self.add(Shape::rect_filled(bar, r, tint));
-            self.add(Shape::rect_stroke(bar, r, edge, egui::StrokeKind::Middle));
-            // One finger, so one number.
-            finger(1, bar.center());
-        }
-        for (i, held) in d.strings.iter().enumerate() {
-            let (x, above) = (across(i), first - 1.3 * u);
-            let thin = |color| Stroke::new((u * 0.15).max(1.), color);
-            match held {
-                None => {
-                    let r = 0.34 * u;
-                    for r in [vec2(r, r), vec2(r, -r)] {
-                        let at = pos2(x, above);
-                        self.add(Shape::line_segment([at - r, at + r], thin(self.soft)));
-                    }
-                }
-                Some(h) if h.fret == 0 => {
-                    let ring = thin(self.ink);
-                    self.add(Shape::circle_stroke(pos2(x, above), 0.4 * u, ring));
-                }
-                Some(h) if barre.is_some_and(|b| b.0 == h.fret && h.finger == 1) => {}
-                Some(h) => {
-                    let at = pos2(x, down(h.fret));
-                    self.add(Shape::circle_filled(at, r, tint));
-                    self.add(Shape::circle_stroke(at, r, edge));
-                    finger(h.finger, at);
-                }
-            }
-        }
+        self.fingers(d, first, &across, &down, look);
         self.tuning(open, n, &across, end);
     }
     /// What each string is tuned to, which matters most when it is not standard.
@@ -470,10 +439,29 @@ impl Pen<'_> {
         for i in 0..n {
             self.line(pos2(across(i), first), pos2(across(i), end), 0.1, self.ink);
         }
-        let r = 0.64 * u;
+        let look = Fingers {
+            fill: self.ink,
+            number: self.paper,
+            edge: None,
+            thin: u * 0.13,
+            mute: self.ink,
+        };
+        self.fingers(d, first, across, down, look);
+    }
+    /// Where the fingers go, and which strings are open or silent.
+    fn fingers(
+        &self,
+        d: &Diagram,
+        first: f32,
+        across: &dyn Fn(usize) -> f32,
+        down: &dyn Fn(u8) -> f32,
+        look: Fingers,
+    ) {
+        let (u, r) = (self.u, 0.64 * self.u);
         let number = |finger: u8, at: Pos2| {
             if finger > 0 {
-                self.center(self.bold(&finger.to_string(), 1.3, self.paper), at.x, at.y);
+                let g = self.bold(&finger.to_string(), 1.3, look.number);
+                self.center(g, at.x, at.y);
             }
         };
         let barre = d.barre();
@@ -482,24 +470,34 @@ impl Pen<'_> {
                 across(b) - r..=across(a) + r,
                 down(fret) - r..=down(fret) + r,
             );
-            self.add(Shape::rect_filled(bar, r, self.ink));
+            self.add(Shape::rect_filled(bar, r, look.fill));
+            if let Some(edge) = look.edge {
+                self.add(Shape::rect_stroke(bar, r, edge, egui::StrokeKind::Middle));
+            }
+            // One finger, so one number.
             number(1, bar.center());
         }
         for (i, held) in d.strings.iter().enumerate() {
             let above = pos2(across(i), first - 1.3 * u);
-            let thin = Stroke::new(u * 0.13, self.ink);
             match held {
                 None => {
                     let r = 0.34 * u;
+                    let thin = Stroke::new(look.thin, look.mute);
                     for r in [vec2(r, r), vec2(r, -r)] {
                         self.add(Shape::line_segment([above - r, above + r], thin));
                     }
                 }
-                Some(h) if h.fret == 0 => self.add(Shape::circle_stroke(above, 0.4 * u, thin)),
+                Some(h) if h.fret == 0 => {
+                    let ring = Stroke::new(look.thin, self.ink);
+                    self.add(Shape::circle_stroke(above, 0.4 * u, ring));
+                }
                 Some(h) if barre.is_some_and(|b| b.0 == h.fret && h.finger == 1) => {}
                 Some(h) => {
                     let at = pos2(across(i), down(h.fret));
-                    self.add(Shape::circle_filled(at, r, self.ink));
+                    self.add(Shape::circle_filled(at, r, look.fill));
+                    if let Some(edge) = look.edge {
+                        self.add(Shape::circle_stroke(at, r, edge));
+                    }
                     number(h.finger, at);
                 }
             }
@@ -508,6 +506,14 @@ impl Pen<'_> {
     pub fn flush(self) {
         self.p.extend(self.shapes.into_inner());
     }
+}
+/// How a chord diagram draws its dots.
+struct Fingers {
+    fill: Color32,
+    number: Color32,
+    edge: Option<Stroke>,
+    thin: f32,
+    mute: Color32,
 }
 struct Ends {
     len: i32,

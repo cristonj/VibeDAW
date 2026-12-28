@@ -1,6 +1,5 @@
 use super::*;
 use crate::work::{Part, Progress};
-#[allow(dead_code)]
 pub fn render_range(
     p: &Project,
     from: f32,
@@ -34,7 +33,6 @@ pub fn render_range(
     r.end = (r.clock.seconds(to as f64) * r.rate).round() as u64;
     collect(r, cancel)
 }
-#[allow(dead_code)]
 pub fn render_track(p: &Project, track: usize, cancel: &dyn Fn() -> bool) -> Result<Vec<[f32; 2]>> {
     let mut t = p.tracks.get(track).context("Missing track")?.clone();
     t.routing = Routing::default();

@@ -1,8 +1,6 @@
 //! Song edits shared by the editor and the Producer. Each function validates
 //! its arguments, changes a `Project` in place and returns a short past-tense
 //! label. On an error the project may be half edited: work on a clone.
-#![allow(dead_code)]
-#![allow(unused_imports)]
 
 use crate::{dsp::analysis, editor::tools, files::Sample, model::*};
 use anyhow::{Context, Result, ensure};
@@ -58,18 +56,18 @@ fn clip(p: &Project, (i, j): ClipId) -> Result<&Clip> {
 fn selection(p: &Project, ids: &[ClipId], grouped: bool) -> Result<BTreeSet<ClipId>> {
     ensure!(!ids.is_empty(), "Select at least one clip");
     let mut set = BTreeSet::new();
-    let mut groups = vec![];
+    let mut groups = BTreeSet::new();
     for &id in ids {
         let c = clip(p, id)?;
         set.insert(id);
         if grouped && let Some(g) = c.group {
-            groups.push(g)
+            groups.insert(g.0);
         }
     }
     if !groups.is_empty() {
         for (i, t) in p.tracks.iter().enumerate() {
             for (j, c) in t.clips.iter().enumerate() {
-                if c.group.is_some_and(|g| groups.contains(&g)) {
+                if c.group.is_some_and(|g| groups.contains(&g.0)) {
                     set.insert((i, j));
                 }
             }

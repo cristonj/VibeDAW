@@ -9,36 +9,26 @@ use std::collections::{HashMap, HashSet};
 
 #[test]
 fn keyboard_navigation_on_either_dock() {
+    use testkit::{key_down, window};
     for side in [panel::Side::Left, panel::Side::Right] {
         let ctx = Context::default();
-        let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut studio = testkit::studio(&ctx);
         studio.producer.example_busy();
         let first = studio.producer.id();
         studio.workspace_action(Action::New);
         studio.toggle_sidebar();
         let render = |studio: &mut Studio, events| {
-            let input = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200., 580.))),
-                events,
-                ..Default::default()
-            };
+            let input = window(vec2(1200., 580.), 1., events);
             let _ = ctx.run(input, |ctx| studio.thread_sidebar(ctx, side));
-        };
-        let press = |key| Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Modifiers::NONE,
         };
         render(&mut studio, vec![]);
         render(&mut studio, vec![Event::Text("no such thread".into())]);
         assert_eq!(studio.workspace.sidebar.query, "no such thread");
-        render(&mut studio, vec![press(Key::Escape)]);
+        render(&mut studio, vec![key_down(Key::Escape)]);
         assert!(studio.workspace.sidebar.query.is_empty());
-        render(&mut studio, vec![press(Key::ArrowUp)]);
+        render(&mut studio, vec![key_down(Key::ArrowUp)]);
         assert_eq!(studio.workspace.sidebar.selected, Some(first));
-        render(&mut studio, vec![press(Key::Enter)]);
+        render(&mut studio, vec![key_down(Key::Enter)]);
         assert!(matches!(studio.action,Some(Action::Thread(0,id)) if id==first));
     }
 }

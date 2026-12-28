@@ -302,7 +302,7 @@ impl Studio {
 }
 #[test]
 fn stop_returns_to_the_start_of_playback_then_to_bar_one() {
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    let mut s = testkit::studio(&Context::default());
     s.project.repeat = true;
     let go = |s: &mut Studio, from: f32, to: f32| {
         s.seek(from);
@@ -331,7 +331,7 @@ fn stop_returns_to_the_start_of_playback_then_to_bar_one() {
 }
 #[test]
 fn a_comparison_switches_sides_in_place_and_leaves_the_song_alone() {
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
+    let mut s = testkit::studio(&Context::default());
     let before = s.project.clone();
     let card = (s.producer.id(), 0, 0);
     s.producer.listening.rehearse(card, &before, 4., 8.);

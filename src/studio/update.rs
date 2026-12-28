@@ -215,12 +215,7 @@ fn control_click(held: &mut bool, raw: &mut RawInput) {
 }
 #[test]
 fn control_click_is_a_right_click_until_it_is_let_go() {
-    let press = |pressed, modifiers| Event::PointerButton {
-        pos: pos2(1., 1.),
-        button: PointerButton::Primary,
-        pressed,
-        modifiers,
-    };
+    let press = |down, keys| testkit::mouse(pos2(1., 1.), PointerButton::Primary, down, keys);
     let (mut held, mut seen) = (false, vec![]);
     for (pressed, modifiers) in [
         (true, Modifiers::CTRL),

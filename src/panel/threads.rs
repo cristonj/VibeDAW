@@ -398,7 +398,6 @@ impl Producer {
             .filter(|&i| clip.is_some_and(|c| i < project.tracks[track].clips[c].notes.len()));
         self.request_with_label(
             Request {
-                attachments: vec![],
                 focus: scope.focus,
                 project: project.clone(),
                 track,
@@ -407,11 +406,9 @@ impl Producer {
                 beat: scope.beat,
                 screen: scope.screen,
                 skills: scope.skills,
-                audio: false,
                 ask: self.mode != Mode::Edit,
                 prompt: self.prompt.clone(),
-                history: vec![],
-                conversation: None,
+                ..Default::default()
             },
             selection.label,
         );
@@ -594,7 +591,9 @@ impl Producer {
             .get_or_insert_with(|| history.versions.repo())
             .clone();
         for a in &mut self.chats {
-            a.repo = Some(repo.clone());
+            if a.repo.is_none() {
+                a.repo = Some(repo.clone());
+            }
         }
         let process = |a: &mut Self,
                        project: &mut Project,
@@ -764,7 +763,7 @@ struct Saved {
 impl Producer {
     /// What Cue wrote down about this song.
     pub(crate) fn notes(&self) -> std::sync::MutexGuard<'_, memory::Notes> {
-        self.memory.lock().unwrap_or_else(|e| e.into_inner())
+        crate::producer::lock(&self.memory)
     }
     /// Everything Cue wrote down that applies here.
     pub(crate) fn remembered(&self) -> memory::Notes {

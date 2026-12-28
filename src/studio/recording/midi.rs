@@ -698,13 +698,7 @@ fn letter_keys_shift_octave_and_velocity() {
     let mut press = |key, pressed| {
         let input = RawInput {
             focused: true,
-            events: vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            }],
+            events: vec![testkit::key_event(key, pressed, Modifiers::NONE)],
             ..Default::default()
         };
         let mut out = vec![];

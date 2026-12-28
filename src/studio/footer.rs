@@ -284,7 +284,7 @@ impl Studio {
 #[test]
 fn messages_return_and_failures_stay_until_dismissed() {
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut s = testkit::studio(&ctx);
     let later = |s: &mut Studio| {
         s.status_until = Some(std::time::Instant::now() - Duration::from_secs(1));
         s.show_footer(&ctx);

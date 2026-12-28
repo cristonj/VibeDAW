@@ -92,20 +92,11 @@ impl Song {
         a.asked = Some(self.project.clone());
         let (job, tx) = Job::fixture();
         a.chain = Some(a.chain_for(&Request {
-            attachments: vec![],
-            focus: Default::default(),
             project: self.project.clone(),
-            track: 0,
-            clip: None,
-            note: None,
-            beat: 0.,
-            screen: String::new(),
             skills: a.active_skills(),
             ask: a.mode != Mode::Edit,
-            audio: false,
             prompt: prompt.into(),
-            history: vec![],
-            conversation: None,
+            ..Default::default()
         }));
         a.sent = prompt.into();
         a.sending = true;
@@ -456,37 +447,6 @@ fn reopening_saved_threads_restores_drafts_without_restarting() {
 }
 
 #[test]
-fn followups_run_in_order_on_the_latest_song_and_keep_the_unsent_draft() {
-    let mut song = Song::new("Questions");
-    let (requests, rx) = std::sync::mpsc::channel();
-    song.producer.fixture = Some(requests);
-    song.producer.connection = Some(Connected {
-        model: "test".into(),
-        ..Default::default()
-    });
-    let mut tx = song.start("First");
-    song.follow_up("Second");
-    song.producer.followups[0].1.focus.range = Some((4., 12.));
-    song.follow_up("Third");
-    song.producer.prompt = "Later".into();
-    for (bpm, expected) in (110..).zip(["Second", "Third"]) {
-        assert!(tx.send(reply(&song.project, bpm)).is_ok());
-        song.tick(true, true);
-        let (request, next) = rx.try_recv().unwrap();
-        assert_eq!(request.project.bpm, f32::from(bpm));
-        assert!(!request.ask);
-        assert_eq!(request.prompt, expected);
-        assert_eq!(
-            request.focus.range,
-            (expected == "Second").then_some((4., 12.))
-        );
-        assert_eq!(song.producer.prompt, "Later");
-        tx = next;
-    }
-    assert!(song.producer.followups.is_empty());
-}
-
-#[test]
 fn turn_checkpoint_survives_undo_eviction_and_serialization() {
     let mut song = Song::new("Revert");
     let tx = song.start("Speed up");
@@ -583,58 +543,37 @@ fn sent_attachments_stay_out_of_the_prompt_and_survive_in_history() {
 
 #[test]
 fn track_links_only_appear_when_details_are_open() {
+    use crate::studio::testkit::{Drawn, left, studio, window};
     let ctx = Context::default();
-    let _studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let _studio = studio(&ctx);
     let song = Project::demo();
     let mut work = conversations::Work::default();
     work.applied(&Project::default(), &song, 17);
     let history = History::default();
     let frame = |events| {
-        ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(340., 640.))),
-                events,
-                ..Default::default()
-            },
-            |ctx| {
-                CentralPanel::default().show(ctx, |ui| {
-                    cards::changes(ui, &song, &work, true, &mut vec![], &mut None, &history);
-                });
-            },
-        )
-    };
-    let find = |out: &FullOutput, name: &str| {
-        out.shapes.iter().find_map(|shape| match &shape.shape {
-            Shape::Text(t) if t.galley.text() == name => {
-                Some(t.pos + t.galley.rect.center().to_vec2())
-            }
-            _ => None,
+        ctx.run(window(vec2(340., 640.), 1., events), |ctx| {
+            CentralPanel::default().show(ctx, |ui| {
+                cards::changes(ui, &song, &work, true, &mut vec![], &mut None, &history);
+            });
         })
     };
     let _ = frame(vec![]);
     for expanded in [false, true, false] {
         let out = frame(vec![]);
-        assert!(find(&out, "Listen").is_some());
+        assert!(out.shows("Listen"));
         for t in &song.tracks {
-            assert_eq!(find(&out, &t.name).is_some(), expanded);
+            assert_eq!(out.shows(&t.name), expanded);
         }
-        let pos = find(&out, "Details").unwrap();
+        let pos = out.ink("Details").center();
         for pressed in [true, false] {
-            let _ = frame(vec![
-                Event::PointerMoved(pos),
-                Event::PointerButton {
-                    pos,
-                    button: PointerButton::Primary,
-                    pressed,
-                    modifiers: Modifiers::NONE,
-                },
-            ]);
+            let _ = frame(vec![Event::PointerMoved(pos), left(pos, pressed)]);
         }
     }
 }
 
 #[test]
-fn queued_messages_keep_display_and_persist_their_own_selection_context() {
+fn queued_messages_run_in_order_and_keep_their_own_selection_context() {
+    use crate::studio::testkit::{Drawn, window};
     let mut song = Song::new("Contexts");
     song.project = Project::demo();
     let (requests, rx) = std::sync::mpsc::channel();
@@ -682,6 +621,7 @@ fn queued_messages_keep_display_and_persist_their_own_selection_context() {
     song.producer.enqueue_followup(first_focus.clone());
     song.producer.prompt = "Third".into();
     song.producer.enqueue_followup(second_focus.clone());
+    song.producer.prompt = "Later".into();
 
     // Archive and reload preserves each queued message's unique selection context.
     let saved = serde_json::to_vec(&song.producer.archive().unwrap()).unwrap();
@@ -698,85 +638,59 @@ fn queued_messages_keep_display_and_persist_their_own_selection_context() {
     let clips = std::collections::BTreeSet::new();
     let notes = std::collections::BTreeSet::new();
     let plans = picker::Plans::default();
-    let out = ctx.run(
-        RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(340., 640.))),
-            ..Default::default()
-        },
-        |ctx| {
-            CentralPanel::default().show(ctx, |ui| {
-                conversations::user_message(
-                    ui,
-                    &song.producer.sent,
-                    std::iter::empty(),
-                    &song.producer.sent_context,
-                );
-                let sel = controls::ContextSelection {
-                    clips: &clips,
-                    notes: &notes,
-                    range: None,
-                    project: &song.project,
-                    track: 0,
-                    clip: None,
-                    note: None,
-                    beat: 0.,
-                    screen: "",
-                    capture_skills: false,
-                    capture_model: false,
-                    capture_insert: false,
-                    plans: &plans,
-                };
-                cards::waiting(ui, &mut song.producer, &sel);
-            });
-        },
-    );
-    let painted: Vec<String> = out
-        .shapes
-        .iter()
-        .filter_map(|shape| match &shape.shape {
-            Shape::Text(t) => Some(t.galley.text().to_owned()),
-            _ => None,
-        })
-        .collect();
-    assert!(painted.iter().any(|s| s == &first_focus.label));
-    assert!(painted.iter().any(|s| s == &second_focus.label));
+    let out = ctx.run(window(vec2(340., 640.), 1., vec![]), |ctx| {
+        CentralPanel::default().show(ctx, |ui| {
+            conversations::user_message(
+                ui,
+                &song.producer.sent,
+                std::iter::empty(),
+                &song.producer.sent_context,
+            );
+            let sel = controls::ContextSelection {
+                clips: &clips,
+                notes: &notes,
+                range: None,
+                project: &song.project,
+                track: 0,
+                clip: None,
+                note: None,
+                beat: 0.,
+                screen: "",
+                capture_skills: false,
+                capture_model: false,
+                capture_insert: false,
+                plans: &plans,
+            };
+            cards::waiting(ui, &mut song.producer, &sel);
+        });
+    });
+    assert!(out.shows(&first_focus.label));
+    assert!(out.shows(&second_focus.label));
 
-    // Rename tracks before the queued turns run; each turn still keeps the context from when it was queued.
+    // Rename tracks before the queued turns run; each turn still keeps its queued context
+    // and runs in order on the latest song while preserving the unsent draft.
     song.project.tracks[0].name = "Renamed 0".into();
     song.project.tracks[1].name = "Renamed 1".into();
-    for (bpm, expected_label) in (110..).zip([&first_focus.label, &second_focus.label]) {
+    for (bpm, (expected_prompt, expected_focus)) in
+        (110..).zip([("Second", &first_focus), ("Third", &second_focus)])
+    {
         assert!(tx.send(reply(&song.project, bpm)).is_ok());
         song.tick(true, true);
-        let (_, next) = rx.try_recv().unwrap();
-        assert_eq!(&song.producer.sent_context, expected_label);
+        let (request, next) = rx.try_recv().unwrap();
+        assert_eq!(request.project.bpm, f32::from(bpm));
+        assert!(!request.ask);
+        assert_eq!(request.prompt, expected_prompt);
+        assert_eq!(request.focus.range, expected_focus.focus.range);
+        assert_eq!(song.producer.prompt, "Later");
+        assert_eq!(&song.producer.sent_context, &expected_focus.label);
         tx = next;
     }
+    assert!(song.producer.followups.is_empty());
     assert!(tx.send(reply(&song.project, 112)).is_ok());
     song.tick(true, true);
     assert_eq!(song.producer.history.len(), 3);
     assert_eq!(song.producer.history[1].work.contexts, [first_focus.label]);
     assert_eq!(song.producer.history[2].work.contexts, [second_focus.label]);
-}
-
-#[test]
-fn listening_cards_keep_their_checkpoints() {
-    let mut s = Song::new("Compare");
-    let tx = s.start("Faster");
-    let json = r#"{"message":"Faster","edits":[{"op":"tempo","bpm":128}],"actions":[{"action":"listen","spots":[{"name":"Groove","from":0,"to":4}]}]}"#;
-    let p = Proposal::parse(json, &s.project, false).unwrap();
-    assert!(tx.send(Ok(Output::Reply(p))).is_ok());
-    assert!(s.tick(true, true));
-    assert!(
-        s.producer.take_commands().is_empty(),
-        "a card is no command"
-    );
-    versions(&mut s);
-    s.tick(true, true);
-    let work = &s.producer.history[0].work;
-    let pair = s.undo.versions.turn_pair(work.checkpoint.unwrap()).unwrap();
-    let card = &work.listen[0];
-    let refs = (card.before_ref.clone(), card.after_ref.clone());
-    assert_eq!(refs, (Some(pair.0), Some(pair.1)));
 }
 
 impl Song {
@@ -798,8 +712,19 @@ impl Song {
         let p = Proposal::parse(json, &s.project, false).unwrap();
         assert!(tx.send(Ok(Output::Reply(p))).is_ok());
         assert!(s.tick(true, true));
+        assert!(
+            s.producer.take_commands().is_empty(),
+            "a card is no command"
+        );
         versions(&mut s);
         s.tick(true, true);
+        let work = &s.producer.history[0].work;
+        let pair = s.undo.versions.turn_pair(work.checkpoint.unwrap()).unwrap();
+        let card = &work.listen[0];
+        assert_eq!(
+            (card.before_ref.clone(), card.after_ref.clone()),
+            (Some(pair.0), Some(pair.1))
+        );
         s
     }
     /// Presses Keep or Discard. Returns why nothing happened, if so.

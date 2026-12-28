@@ -598,6 +598,10 @@ impl Studio {
             s.show_producer = false;
         }
         s.floating = Floating::new(&s.producer);
+        if s.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("lyric-files") {
+            s.dock = Dock::Cues;
+            s.floating.lyrics.open = true;
+        }
         if s.capture.is_none() && !cfg!(test) {
             s.apply_devices();
         }
