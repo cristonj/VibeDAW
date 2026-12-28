@@ -124,7 +124,7 @@ pub(super) fn model_button(
         )
     });
     let plan = plans[slot(a.provider)].as_ref();
-    let mut hint = format!("{} · {full}", a.provider.title());
+    let mut hint = format!("{} · {full}", a.provider_name(a.provider));
     if let Some(p) = plan {
         hint.push_str(&format!("\n{} {:.0}% used", p.name, p.used * 100.));
     }
@@ -182,7 +182,7 @@ type Entry = (Provider, String, bool);
 fn entries(a: &Producer, query: &str) -> Vec<(Option<Provider>, Vec<Entry>)> {
     let words: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
     let fits = |p: Provider, id: &str| {
-        let text = format!("{} {} {id}", p.title(), model_name(id)).to_lowercase();
+        let text = format!("{} {} {id}", a.provider_name(p), model_name(id)).to_lowercase();
         words.iter().all(|w| text.contains(w))
     };
     let models = |p: Provider| {
@@ -261,7 +261,7 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
                     None => label(ui, "Starred"),
                     Some(p) => {
                         let ready = a.connected(*p).is_some();
-                        if searching && models.is_empty() {
+                        if !ready && (searching || p.external() || count > 0) {
                             continue;
                         }
                         // Everything it offers is starred already.
@@ -278,8 +278,13 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
                     let current =
                         *p == a.provider && a.connection.as_ref().is_some_and(|c| c.model == *id);
                     let marked = (searching || up || down || find.at > 0) && row == find.at;
-                    let (hit, starred) =
-                        model_row(ui, (*p, id, *audio), provider.is_none(), current, marked);
+                    let (hit, starred) = model_row(
+                        ui,
+                        (&a.provider_name(*p), *p, id, *audio),
+                        provider.is_none(),
+                        current,
+                        marked,
+                    );
                     if marked && (up || down) {
                         hit.scroll_to_me(None);
                     }
@@ -326,16 +331,22 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
     }
     efforts(ui, a);
     ui.separator();
-    if ui
-        .add(
-            InkButton::new(RichText::new("Accounts and limits…").color(DIM))
-                .frame_when_inactive(false),
-        )
-        .clicked()
-    {
-        a.providers_wanted = Some(a.provider);
-        ui.close();
-    }
+    ui.horizontal(|ui| {
+        if ui.ink_button("Add provider…").clicked() {
+            a.add_provider = true;
+            ui.close();
+        }
+        if ui
+            .add(
+                InkButton::new(RichText::new("Manage providers").color(DIM))
+                    .frame_when_inactive(false),
+            )
+            .clicked()
+        {
+            a.providers_wanted = Some(a.provider);
+            ui.close();
+        }
+    });
 }
 
 /// The provider's name with what is left of the plan, or a way to sign in.
@@ -344,7 +355,7 @@ fn heading(ui: &mut Ui, a: &Producer, p: Provider, plan: Option<&PlanLeft>) -> b
     let mut sign_in = false;
     ui.horizontal(|ui| {
         ui.set_min_height(22.);
-        ui.label(RichText::new(p.title()).size(12.).color(DIM));
+        ui.add(Label::new(RichText::new(a.provider_name(p)).size(12.).color(DIM)).truncate());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             match account.standing {
                 Standing::Connected => {
@@ -377,7 +388,7 @@ fn heading(ui: &mut Ui, a: &Producer, p: Provider, plan: Option<&PlanLeft>) -> b
 /// Returns the row and whether its star was pressed.
 fn model_row(
     ui: &mut Ui,
-    (p, id, audio): (Provider, &str, bool),
+    (name_of_provider, p, id, audio): (&str, Provider, &str, bool),
     starred: bool,
     current: bool,
     marked: bool,
@@ -387,7 +398,11 @@ fn model_row(
     let star = Rect::from_min_max(r.right_top() - vec2(28., 0.), r.right_bottom());
     let hit = ui.interact(r.with_max_x(star.left()), key, Sense::click());
     let mark = ui.interact(star, key.with("star"), Sense::click());
-    let name = model_name(id);
+    let name = if starred {
+        format!("{} · {}", name_of_provider, model_name(id))
+    } else {
+        model_name(id)
+    };
     hit.widget_info(|| {
         WidgetInfo::selected(WidgetType::SelectableLabel, true, current, name.as_str())
     });
@@ -426,7 +441,7 @@ fn model_row(
         .on_hover_text(if starred { "Unstar" } else { "Keep at the top" });
     let hit = hit
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!("{} · {id}", p.title()));
+        .on_hover_text(format!("{name_of_provider} · {id}"));
     (hit, mark.clicked())
 }
 

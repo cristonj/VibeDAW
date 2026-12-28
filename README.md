@@ -29,11 +29,11 @@ This page describes the latest work on `main`. See the [release notes](https://g
 ### Cue works inside your song
 
 - **Real edits, live.** Cue reads the whole arrangement, measures levels and frequency balance, and changes the actual notes, clips, automation and effects. Each edit lights up as it lands and plays on the next pass. You can keep editing at the same time. One undo takes back the whole reply.
-- **All your AI plans at once.** Connect Codex, Antigravity, Claude Code, OpenCode, Grok Build or Muse Code. Give each thread its own model. OpenCode lists models from multiple providers. Models with audio input can listen to the mix. Others can use local measurements.
+- **Choose a model for each Cue thread.** Connect Codex, Antigravity, Claude Code, OpenCode, Grok Build, Muse Code and other [agent clients](docs/guide.md#more-agents-and-local-models), or use a local model through Ollama, LM Studio or vLLM. Models with audio input can listen to the mix. Others can use local measurements.
 - **Steer it mid-reply.** Send a correction or queue what comes next. Codex takes live updates and Gemini resumes with your new prompt. Ask for several takes and compare them with your original.
 - **Scripts for the fiddly parts.** Cue writes short scripts to accent every downbeat, match vocal levels or synthesize a sound from raw samples. They run in a closed engine with no files or network. A script that fails changes nothing.
 - **Precise context.** Mention a track, sample or effect with `@`. Combine skills like `$groove` and `$mix`. Attach a reference recording, screenshot or lyric sheet, or [dictate on your own computer](docs/guide.md#working-with-cue).
-- **Know what is left.** See each plan's limits, update its client in one click and follow usage by day and model. [Plans and usage](docs/guide.md#plans-limits-and-usage)
+- **Know what is left.** Check supported plan limits, compare usage across providers and estimate costs with your own model rates. [Update all](docs/guide.md#updates) keeps Vibe and supported clients current. [Plans and usage](docs/guide.md#plans-limits-and-usage)
 
 ### A complete studio without it
 
@@ -91,7 +91,7 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 1. **[Download Vibe](docs/guide.md#install)** for Windows, macOS or Linux.
 2. Press **Space** to play the *Afterglow* demo, then **File → New project** to start your own.
-3. Optionally [connect Cue](docs/guide.md#cue-setup) with Codex, Antigravity, Claude Code, OpenCode, Grok Build or Muse Code.
+3. Optionally [connect Cue](docs/guide.md#cue-setup) to your preferred agent or local model.
 
 Take apart a finished song: compare the [two-track sketch](examples/last-light/sketch.mp3) with the [full mix of *Last Light*](examples/last-light/last-light.mp3), then [open the editable project](examples/last-light/last-light.vibe).
 

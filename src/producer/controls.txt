@@ -440,18 +440,27 @@ settings_producer
 	Show things on screen
 	Skills folder
 settings_providers
-	Connect
+	Add provider
 	Refresh
-	Setup guide
 	Sign in
+	Update all
 	Use Anthropic
 	Use Google
-	Use Meta
 	Use OpenAI
-	Use OpenCode
-	Use xAI
 settings_usage
+	All
 	All time
+	Antigravity
+	Claude Code
+	Codex
+	Days
+	Est. cost
+	Messages
+	Models
+	Set rates for GPT-5.6 Sol
+	Set rates for Gemini Neon
+	Tokens
+	Working
 settings_files
 	Clear
 	Clear recents
@@ -468,7 +477,6 @@ settings_files
 settings_about
 	All settings
 	Check for Vibe updates at launch
-	Check now
 	Guide
 	Licenses
 	Look around
@@ -476,4 +484,5 @@ settings_about
 	Report a problem
 	Restore defaults
 	Start
+	Update all
 	What’s new

@@ -110,6 +110,7 @@ pub(super) fn connect(
     let efforts = all_efforts(rpc, &mut session, &id, &models);
     rpc.check()?;
     Ok(Connected {
+        setup: Default::default(),
         model,
         effort: None,
         efforts,

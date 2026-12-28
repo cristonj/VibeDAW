@@ -59,7 +59,10 @@ pub(super) fn configure(cmd: &mut Command, dir: &Path, provider: Provider) -> Re
                 "tools.web_fetch.enabled=false",
             ]);
         }
-        _ => bail!("Unsupported client"),
+        _ => {
+            let preset = provider.preset().context("Choose an ACP client")?;
+            cmd.args(preset.args);
+        }
     }
     Ok(())
 }
@@ -68,7 +71,7 @@ fn check_mode(provider: Provider, session: &Value) -> Result<()> {
     if provider == Provider::OpenCode {
         ensure!(
             acp::option(session, "mode").is_some_and(|m| m["currentValue"] == "cue"),
-            "OpenCode did not load Cue’s restricted agent. Update to OpenCode 2 and reconnect."
+            "OpenCode did not load Cue’s restricted agent. Choose the latest OpenCode 2 CLI in Configure and reconnect."
         );
     }
     Ok(())
@@ -85,9 +88,22 @@ fn catalog(provider: Provider, session: &Value) -> Result<Connected> {
     let current = acp::current_model(session);
     let mut ids = match acp::option(session, "model") {
         Some(option) => acp::values(option),
-        // A client without a selector can only run its active model. Muse can
-        // expose just an approval mode, in which case its default is the only choice.
-        None if current.is_empty() && provider == Provider::Muse => vec!["default".into()],
+        None if session["models"]["availableModels"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty()) =>
+        {
+            let mut ids = Vec::new();
+            for m in session["models"]["availableModels"].as_array().unwrap() {
+                if let Some(id) = m["modelId"].as_str()
+                    && !ids.iter().any(|s| s == id)
+                {
+                    ids.push(id.to_owned());
+                }
+            }
+            ids
+        }
+        // Some clients expose only the configured account default.
+        None if current.is_empty() && provider != Provider::OpenCode => vec!["default".into()],
         None => vec![current.to_owned()],
     };
     ids.retain(|id| {
@@ -148,9 +164,26 @@ pub(super) fn turn(
         offered.models.iter().any(|(id, _)| id == model),
         "This model is no longer available. Refresh models before sending."
     );
-    if acp::option(&s.catalog, "model").is_some() && acp::current_model(&s.catalog) != model {
+    if acp::current_model(&s.catalog) != model {
         s.rpc.stage("Selecting model");
-        acp::choose(&mut s.rpc, &mut s.catalog, &s.id, "model", model)?;
+        if acp::option(&s.catalog, "model").is_some() {
+            acp::choose(&mut s.rpc, &mut s.catalog, &s.id, "model", model)?;
+        } else if s.catalog["models"]["availableModels"]
+            .as_array()
+            .is_some_and(|m| !m.is_empty())
+        {
+            // ACP v1 also has a legacy model selector with an empty success response.
+            let reply = s.rpc.call(
+                "session/set_model",
+                json!({"sessionId":s.id,"modelId":model}),
+            )?;
+            ensure!(
+                reply["currentModelId"]
+                    .as_str()
+                    .is_none_or(|id| id == model),
+                "The provider changed models. Reconnect before sending."
+            );
+        }
     }
     if let Some(level) = selected.checked_effort()? {
         acp::choose(&mut s.rpc, &mut s.catalog, &s.id, "thought_level", level)?;

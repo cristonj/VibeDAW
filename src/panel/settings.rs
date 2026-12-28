@@ -1,5 +1,6 @@
 //! The preference file is deliberately incapable of storing identities, tokens, chat or attachments.
 use super::*;
+use crate::providers::Setup;
 use crate::studio::shortcuts::Chord;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,6 +18,9 @@ pub(super) struct Preferences {
     pub sounds: SoundSettings,
     #[serde(alias = "google")]
     pub provider: Provider,
+    pub setups: Vec<(Provider, Setup)>,
+    /// USD per million uncached input, cached input, and output tokens.
+    pub rates: Vec<(Provider, String, [f64; 3])>,
     #[serde(deserialize_with = "routes")]
     pub models: [String; Provider::COUNT],
     #[serde(deserialize_with = "routes")]
@@ -244,7 +248,7 @@ impl StudioPrefs {
     }
 }
 pub(super) fn slot(p: Provider) -> usize {
-    p as usize
+    p.slot()
 }
 fn routes<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(
     d: D,
@@ -256,7 +260,7 @@ impl Preferences {
     fn read(path: &Path) -> Self {
         let mut value: Self = fs::metadata(path)
             .ok()
-            .filter(|m| m.len() <= 32768)
+            .filter(|m| m.len() <= 256 * 1024)
             .and_then(|_| fs::read(path).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -365,11 +369,18 @@ impl Producer {
     }
     fn check_account(&mut self, provider: Provider) {
         let i = slot(provider);
+        let setup = self.setup(provider);
         if !self.prefs.disconnected[i]
             && (!provider.external() || !self.prefs.models[i].is_empty())
             && let Some(s) = self.settings.as_mut()
         {
-            s.checks[i].get_or_insert_with(|| Job::resume(provider));
+            s.checks[i].get_or_insert_with(|| {
+                if provider.external() {
+                    Job::check(provider, setup)
+                } else {
+                    Job::resume(provider)
+                }
+            });
         }
     }
     pub(super) fn resume(&mut self) {
@@ -436,6 +447,7 @@ impl Producer {
         let account = |model: &str, identity: &str| {
             Some(Connected {
                 model: model.into(),
+                models: vec![(model.to_owned(), false)],
                 identity: identity.into(),
                 ..Default::default()
             })
@@ -466,25 +478,91 @@ impl Producer {
         }
     }
     /// What a provider offers this thread, if someone is signed in.
-    pub(super) fn connected(&self, p: Provider) -> Option<&Connected> {
+    pub(crate) fn connected(&self, p: Provider) -> Option<&Connected> {
         if p == self.provider {
             self.connection.as_ref()
         } else {
             self.accounts[slot(p)].as_ref()
         }
     }
+    pub(crate) fn setup(&self, p: Provider) -> Setup {
+        self.prefs
+            .setups
+            .iter()
+            .find(|(provider, _)| *provider == p)
+            .map(|(_, setup)| setup.clone())
+            .unwrap_or_default()
+    }
+    pub(crate) fn rate(&self, p: Provider, model: &str) -> Option<[f64; 3]> {
+        self.prefs
+            .rates
+            .iter()
+            .find(|(provider, id, _)| *provider == p && id == model)
+            .map(|(_, _, rates)| *rates)
+            .filter(|rates| rates.iter().all(|v| (0.0..=1_000_000.).contains(v)))
+    }
+    pub(crate) fn set_rate(&mut self, p: Provider, model: &str, rate: Option<[f64; 3]>) {
+        self.prefs
+            .rates
+            .retain(|(provider, id, _)| *provider != p || id != model);
+        if let Some(rate) = rate {
+            self.prefs.rates.push((p, model.into(), rate));
+        }
+        self.remember();
+    }
+    pub(crate) fn provider_name(&self, p: Provider) -> String {
+        self.connected(p)
+            .map(|c| c.setup.title(p))
+            .unwrap_or_else(|| self.setup(p).title(p))
+    }
+    pub(crate) fn configured(&self, p: Provider) -> bool {
+        self.connected(p).is_some()
+            || self.prefs.setups.iter().any(|(provider, _)| *provider == p)
+            || !self.prefs.models[slot(p)].is_empty()
+            || self.account(p).problem.is_some()
+    }
+    pub(crate) fn configure_provider(&mut self, p: Provider, setup: Setup) {
+        if !p.external() {
+            return;
+        }
+        self.prefs.setups.retain(|(provider, _)| *provider != p);
+        self.prefs.setups.push((p, setup));
+        self.sign_in(p);
+    }
+    pub(crate) fn remove_provider(&mut self, p: Provider) {
+        self.leave(p);
+        self.prefs.setups.retain(|(provider, _)| *provider != p);
+        self.prefs.models[slot(p)].clear();
+        if p.custom() {
+            self.prefs.rates.retain(|(id, _, _)| *id != p);
+        }
+        self.prefs.efforts[slot(p)] = None;
+        self.prefs.favorites.retain(|(provider, _)| *provider != p);
+        self.remember();
+    }
     /// May open the provider's own sign-in page.
     pub(crate) fn sign_in(&mut self, p: Provider) {
         self.forget_account(p);
         let i = slot(p);
         self.prefs.disconnected[i] = false;
+        let setup = self.setup(p);
         if let Some(s) = self.settings.as_mut() {
-            s.checks[i] = Some(Job::start(p, None, None));
+            s.checks[i] = Some(if p.external() {
+                Job::check(p, setup)
+            } else {
+                Job::start(p, None, None)
+            });
         }
         self.remember();
     }
     /// Vibe stops using the account. Its client stays signed in.
     pub(crate) fn leave(&mut self, p: Provider) {
+        if p.external()
+            && let Some(c) = self.connected(p)
+            && !self.prefs.setups.iter().any(|(id, _)| *id == p)
+        {
+            self.prefs.setups.push((p, c.setup.clone()));
+        }
         self.forget_account(p);
         self.prefs.disconnected[slot(p)] = true;
         self.remember();
@@ -623,11 +701,10 @@ mod tests {
         let old = serde_json::json!({"google":true,"models":["o","g"],"disconnected":[true,false]});
         let prefs: Preferences = serde_json::from_value(old).unwrap();
         assert_eq!(prefs.provider, Provider::Google);
-        assert_eq!(prefs.models, ["o", "g", "", "", "", ""]);
-        assert_eq!(
-            prefs.disconnected,
-            [true, false, false, false, false, false]
-        );
+        assert_eq!(&prefs.models[..2], ["o", "g"]);
+        assert!(prefs.models[2..].iter().all(String::is_empty));
+        assert!(prefs.disconnected[0]);
+        assert!(!prefs.disconnected[1..].iter().any(|v| *v));
         let mut a = Producer::default();
         for p in Provider::ALL {
             a.switch_route(p);

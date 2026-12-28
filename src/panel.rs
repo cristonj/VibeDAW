@@ -123,6 +123,7 @@ pub struct Producer {
     demo_reply: bool,
     /// Someone asked for the Providers page.
     pub(crate) providers_wanted: Option<Provider>,
+    pub(crate) add_provider: bool,
     /// The model menu is open and shows what is left of each plan.
     plans_wanted: bool,
     /// A reply finished or needs an answer while nobody was looking.
@@ -152,6 +153,7 @@ impl Producer {
     pub fn example(&mut self) {
         self.provider = Provider::Google;
         self.connection = Some(Connected {
+            setup: Default::default(),
             identity: "Google · Antigravity CLI".into(),
             model: "gemini-4-neon".into(),
             audio: true,

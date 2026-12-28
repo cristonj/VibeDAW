@@ -42,7 +42,7 @@ impl Producer {
             let providers: Vec<_> = Provider::ALL
                 .into_iter()
                 .filter_map(|p| Some((p, a.connected(p)?)))
-                .map(|(p, c)| json!({"provider":p.title(),"models":models(c),"sharing":null}))
+                .map(|(p, c)| json!({"provider":a.provider_name(p),"models":models(c),"sharing":null}))
                 .collect();
             let models = connection.map(models).unwrap_or_default();
             let tracks = project
@@ -53,7 +53,7 @@ impl Producer {
                 .collect::<Vec<_>>();
             let skills = skills::all().map(Guide::token).collect::<Vec<_>>();
             return Ok(
-                json!({"type":"result","provider":a.provider.title(),"model":connection.map(|c|&c.model),"effort":connection.and_then(|c|c.effort.as_deref()),"models":models,"providers":providers,"tracks":tracks,"skills":skills}),
+                json!({"type":"result","provider":a.provider_name(a.provider),"model":connection.map(|c|&c.model),"effort":connection.and_then(|c|c.effort.as_deref()),"models":models,"providers":providers,"tracks":tracks,"skills":skills}),
             );
         }
         if cmd["type"] == "producer.threads" {
@@ -73,7 +73,7 @@ impl Producer {
             let provider = self
                 .connection
                 .as_ref()
-                .map(|c| format!("{} \u{b7} {}", self.provider.title(), c.model))
+                .map(|c| format!("{} \u{b7} {}", self.provider_name(self.provider), c.model))
                 .unwrap_or_default();
             return Ok(
                 json!({"type":"result","connected":self.connection.is_some(),"provider":provider,"threads":rows,"search":true}),
@@ -268,7 +268,7 @@ impl Producer {
     fn phone_choice(&self, choice: &Value) -> Result<(Provider, Connected)> {
         let provider = Provider::ALL
             .into_iter()
-            .find(|p| choice["provider"] == p.title())
+            .find(|p| choice["provider"] == self.provider_name(*p) && self.connected(*p).is_some())
             .context("Unknown provider. Reopen this thread.")?;
         let mut c = self
             .connected(provider)

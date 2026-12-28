@@ -101,9 +101,6 @@ pub(super) fn command(provider: Provider, exe: &Path, dir: &Path, web: bool) -> 
                 },
             ]);
         }
-        Provider::OpenCode | Provider::Grok | Provider::Muse => {
-            external::configure(&mut cmd, dir, provider)?
-        }
         Provider::Claude => {} // Arguments depend on the selected model and private relay.
         Provider::Google => {
             cmd.args([
@@ -114,6 +111,7 @@ pub(super) fn command(provider: Provider, exe: &Path, dir: &Path, web: bool) -> 
                 "--sandbox",
             ]);
         }
+        _ => external::configure(&mut cmd, dir, provider)?,
     }
     Ok(cmd)
 }

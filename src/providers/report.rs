@@ -30,7 +30,7 @@ pub fn report(provider: Provider) -> Result<Report> {
         Provider::OpenAI => codex(),
         Provider::Google => google(),
         Provider::Claude => claude(),
-        Provider::OpenCode | Provider::Grok | Provider::Muse => Ok(Report::default()),
+        _ => Ok(Report::default()),
     }
 }
 
