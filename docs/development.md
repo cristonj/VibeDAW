@@ -223,11 +223,12 @@ Run `cargo test --locked hosted_model_installs -- --ignored` to check the publis
 Complete these steps for every update before tagging. Include refreshed files in the release PR and record which build you checked.
 
 1. Update the README, guide, installation and upgrade instructions, feature names and release notes. Check the examples against the release build.
-2. Refresh the images with the commands below, using the same executable for both captures. Run them from the repository root with Pillow, NumPy and Chrome available.
+2. Refresh the images with the commands below, using the same desktop executable for the first two captures. Run from the repository root with Pillow, NumPy, Python Playwright and Chrome installed. The phone script uses the dependencies installed by `npm --prefix mobile/app ci` to bundle the offline demo for the website. Use a real iOS build for store screenshots. Set `CHROME` to override the Chrome executable.
 
    ```sh
    python scripts/screenshots.py --exe <path-to-vibe>
    python scripts/tour.py --exe <path-to-vibe>
+   python scripts/phone.py
    python scripts/social.py
    ```
 
@@ -242,6 +243,6 @@ If packaging stalls after both Mac builds succeed, run `gh workflow run desktop.
 
 Run `python3 scripts/desktop.py linux` after a release build on Linux. For macOS, set `MACOSX_DEPLOYMENT_TARGET=12.0` before compiling each slice. Run `python3 scripts/desktop.py test-mac` on each Mac and `python3 scripts/desktop.py macos --arm <arm64-binary> --intel <x86_64-binary>` on the packaging Mac. Output packages go in `target/dist`.
 
-Match the package version, tag, public guide and links in `site/index.html` and `scripts/portal.py`. Download the Windows, universal Mac and two Linux artifacts into a single folder, one subdirectory per artifact. Run `python scripts/release.py <artifact-directory> <empty-output-directory>` with Python 3.11 or later to verify the packages and generate one SHA-256 manifest. Publish the MSI, portable EXE, universal DMG, four Linux files and manifest on the GitHub release tagged at the tested source. Verify every asset anonymously before pushing the portal to main.
+When preparing the publication commit, run `python scripts/release.py --stage-links vX.Y.Z` in a separate checkout to match the guide, site and portal versions to Cargo. Keep those link changes off main until the assets have been published and verified. Download the Windows, universal Mac and two Linux artifacts into a single folder, one subdirectory per artifact. Run `python scripts/release.py <artifact-directory> <empty-output-directory>` with Python 3.11 or later to verify the packages and generate one SHA-256 manifest. Publish the MSI, portable EXE, universal DMG, four Linux files and manifest on the GitHub release tagged at the tested source. Verify every asset anonymously before pushing the portal to main.
 
 Netlify runs `python3 scripts/portal.py` and publishes the allowlisted files in `dist-portal`. All installer links go to versioned GitHub Releases URLs. Run `python -B scripts/test_portal.py` to check that boundary.

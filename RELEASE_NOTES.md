@@ -1,18 +1,14 @@
-## What’s new in Vibe 0.13.1
+## What’s new in Vibe 0.14.0
 
-**See the chord as you play.** The Chords row follows the active clip in the piano roll. It names power chords and inversions, groups repeated strums and follows notes that keep ringing. Hover over a narrow segment to see its full name. Articulation names such as Staccato and Pizzicato now stay on one line.
+**Control playback away from the studio window.** Start a song and use your system’s media controls to play, pause or seek. Next and Previous jump 15 seconds within the song. Stop playback to release the controls.
 
-**Choose a model for each Cue thread.** Open **Settings → Providers → Add provider** to search for an agent or local server.
+**Move lyrics between a recording and a video.** Open **Notes & lyrics → …** beside **+ Lyric**. Import timed LRC or SRT files, paste a verse at the playhead or export LRC, SRT or plain text. Enhanced LRC keeps syllable timing. SRT supports overlapping and multiline cues.
 
-- Connect OpenCode 2, Grok Build, Muse Code, GitHub Copilot, Mistral Vibe, Kimi Code, Qwen Code, Kiro CLI, Factory Droid, JetBrains Junie, Goose or Pi through pi-acp. You can also configure up to eight trusted ACP clients.
-- Run models on your computer with Ollama, LM Studio or vLLM. Text-only mode works with models that lack tool calling.
-- Keep favorite models close at hand. Cue checks that your selected destination is still available before sending. The new connections use song details and audio measurements without attaching a mix.
+**Hear the edit you made.** Stem separation keeps clip trims and produces audible parts even when you split a muted clip again. Hover over the EQ graph to read frequency and gain. The EQ display and piano roll do less work as you edit.
 
-**Track usage by provider, model and day.** Select a metric or a provider in **Settings → Usage** to explore tokens, cache hits, messages and time spent. Enter your own model rates to estimate costs in USD. The view shows how much of the reported usage has rates and keeps account-wide Codex totals separate.
+**Listen to your own mixes on iPhone.** The companion app is in testing. Pair it with your computer to make private playlists, shuffle, repeat and skip songs from the Lock Screen. Your computer renders the mixes and needs to stay online. The phone loads the first mix and prepares upcoming songs as you listen.
 
-**Update Vibe and Cue together.** Choose **Update all** in Providers or Updates & about. Vibe updates supported clients, lists busy or separately managed installations and verifies the app download. Choose **Restart to update** when you’re ready.
-
-If you’re using 0.13.0, open **Settings → Updates & about → Check now**, download 0.13.1 and restart. You’ll see **Update all** in the new version.
+On Vibe 0.13 or later, choose **Settings → Updates & about → Check now**, save your work and restart after downloading the update.
 
 ### Which file to download
 
@@ -27,4 +23,4 @@ Windows packages are unsigned. The universal Mac image lacks Apple notarization.
 
 **Upgrading from 0.12.1 or earlier?** Save your work, quit Vibe and install the package for your platform from the assets below. The updater in those versions rejects the download, because the repository was renamed.
 
-[Installation and platform notes](https://github.com/cristonj/VibeDAW/blob/v0.13.1/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/VibeDAW/blob/v0.13.1/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/VibeDAW/compare/v0.13.0...v0.13.1)
+[Installation and platform notes](https://github.com/cristonj/VibeDAW/blob/v0.14.0/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/VibeDAW/blob/v0.14.0/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/VibeDAW/compare/v0.13.1...v0.14.0)
