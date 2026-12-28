@@ -51,8 +51,15 @@ fn changes(project: &Project, clip: &Clip) -> Vec<Label> {
     let mut pitches = Vec::new();
     let mut notes = notes.into_iter().peekable();
     let mut repeat = false;
-    while let Some(first) = notes.peek() {
-        let start = first.start;
+    loop {
+        // A release can change a chord even if no new notes start.
+        let attack = notes.peek().map_or(f32::INFINITY, |n| n.start);
+        let release = held.values().copied().fold(f32::INFINITY, f32::min);
+        let start = attack.min(release);
+        if !start.is_finite() {
+            break;
+        }
+        let attacked = attack == start;
         if let Some(prev) = labels.last_mut() {
             prev.end = prev.end.min(start);
         }
@@ -60,7 +67,8 @@ fn changes(project: &Project, clip: &Clip) -> Vec<Label> {
         // notes that actually overlap, and never chain into the next stroke.
         let mut until = f32::INFINITY;
         let mut last = start;
-        while let Some(n) = notes.next_if(|n| n.start <= start + 0.1 && n.start < until) {
+        while let Some(n) = notes.next_if(|n| attacked && n.start <= start + 0.1 && n.start < until)
+        {
             last = n.start;
             let end = n.start + n.duration;
             until = until.min(end);
@@ -68,6 +76,11 @@ fn changes(project: &Project, clip: &Clip) -> Vec<Label> {
             *release = release.max(end);
         }
         held.retain(|_, end| *end > last);
+        let end = held.values().copied().fold(f32::INFINITY, f32::min);
+        // Ignore the staggered tail of a strum, just as we group its attacks.
+        if !attacked && (held.len() < 2 || end.min(attack) - start < 0.1) {
+            continue;
+        }
         if held.len() < 2 {
             repeat = false;
             continue;
@@ -79,7 +92,6 @@ fn changes(project: &Project, clip: &Clip) -> Vec<Label> {
             repeat = false;
             continue;
         };
-        let end = held.values().copied().fold(f32::INFINITY, f32::min);
         if repeat
             && let Some(prev) = labels.last_mut()
             && prev.name == name
@@ -144,6 +156,27 @@ pub(super) fn draw(ui: &mut Ui, labels: &[Label], x: f32, ppb: f32, key: f32, ac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn releases_extend_doubled_chords_and_reveal_changes_without_an_attack() {
+        let mut clip = Clip::new("Keys", 0., 4.);
+        for pitch in [60, 64, 67] {
+            clip.add(pitch, 0., 4., 0.8);
+        }
+        clip.add(72, 0., 0.25, 0.8);
+        let project = Project::demo();
+        let labels = changes(&project, &clip);
+        assert_eq!(labels.len(), 1);
+        assert_eq!((labels[0].name.as_str(), labels[0].end), ("C", 4.));
+        clip.add(70, 0., 2., 0.8);
+        let labels = changes(&project, &clip);
+        assert_eq!(labels.len(), 2);
+        assert_eq!((labels[0].name.as_str(), labels[0].end), ("C7", 2.));
+        assert_eq!(
+            (labels[1].name.as_str(), labels[1].start, labels[1].end),
+            ("C", 2., 4.)
+        );
+    }
 
     #[test]
     fn downstrokes_share_a_name_until_a_change_or_a_rest() {
