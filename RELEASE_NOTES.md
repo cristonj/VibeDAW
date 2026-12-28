@@ -1,24 +1,18 @@
-## What's new in Vibe 0.13.0
+## What’s new in Vibe 0.13.1
 
-**Cue works faster and wastes less of your plan.** In our nine everyday tests with Astra 6.3 it took 25 steps instead of 79, about a fifth less time and a quarter of the input tokens.
+**See the chord as you play.** The Chords row follows the active clip in the piano roll. It names power chords and inversions, groups repeated strums and follows notes that keep ringing. Hover over a narrow segment to see its full name. Articulation names such as Staccato and Pizzicato now stay on one line.
 
-- Edits fail far less often. When one does, Cue is told the right form and fixes it.
-- Cue remembers your taste, your corrections and the plan for each song. The notes stay on your computer. See and forget them in **Settings → Cue → What Cue remembers**.
-- Gemini models can hear your song again.
-- Scripts can take longer to measure audio, and no longer freeze Vibe's work.
+**Choose a model for each Cue thread.** Open **Settings → Providers → Add provider** to search for an agent or local server.
 
-**Library instruments sound right.**
+- Connect OpenCode 2, Grok Build, Muse Code, GitHub Copilot, Mistral Vibe, Kimi Code, Qwen Code, Kiro CLI, Factory Droid, JetBrains Junie, Goose or Pi through pi-acp. You can also configure up to eight trusted ACP clients.
+- Run models on your computer with Ollama, LM Studio or vLLM. Text-only mode works with models that lack tool calling.
+- Keep favorite models close at hand. Cue checks that your selected destination is still available before sending. The new connections use song details and audio measurements without attaching a mix.
 
-- Most instruments from the online library played an octave too high. New ones play at the right pitch. Instruments already in your songs keep the tuning you heard.
-- Library recordings come in at a normal level instead of very quiet.
-- Search shows each pitched instrument once, at a normal playing strength.
+**Track usage by provider, model and day.** Select a metric or a provider in **Settings → Usage** to explore tokens, cache hits, messages and time spent. Enter your own model rates to estimate costs in USD. The view shows how much of the reported usage has rates and keeps account-wide Codex totals separate.
 
-**Also fixed**
+**Update Vibe and Cue together.** Choose **Update all** in Providers or Updates & about. Vibe updates supported clients, lists busy or separately managed installations and verifies the app download. Choose **Restart to update** when you’re ready.
 
-- A song Cue built in several steps could end up looping only its first bar. A loop around the whole song now grows with it.
-- Updating inside Vibe works again, starting with this version.
-
-**Removed:** Cue no longer reviews its own work with parallel reviewers, and it no longer picks built-in skills by itself. Type `$` to add one.
+If you’re using 0.13.0, open **Settings → Updates & about → Check now**, download 0.13.1 and restart. You’ll see **Update all** in the new version.
 
 ### Which file to download
 
@@ -33,4 +27,4 @@ Windows packages are unsigned. The universal Mac image lacks Apple notarization.
 
 **Upgrading from 0.12.1 or earlier?** Save your work, quit Vibe and install the package for your platform from the assets below. The updater in those versions rejects the download, because the repository was renamed.
 
-[Installation and platform notes](https://github.com/cristonj/VibeDAW/blob/v0.13.0/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/VibeDAW/blob/v0.13.0/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/VibeDAW/compare/v0.12.1...v0.13.0)
+[Installation and platform notes](https://github.com/cristonj/VibeDAW/blob/v0.13.1/docs/guide.md#install) · [Project compatibility](https://github.com/cristonj/VibeDAW/blob/v0.13.1/docs/vibe-format.md) · [Full changes](https://github.com/cristonj/VibeDAW/compare/v0.13.0...v0.13.1)

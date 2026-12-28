@@ -10,7 +10,7 @@ A complete music studio for Windows, macOS and Linux, with an AI producer that e
 
 **[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/VibeDAW/releases) · [Contributing](CONTRIBUTING.md)
 
-![Last Light with the arrangement, mixer and a Cue conversation](site/studio.webp)
+![Last Light in Vibe with audio and MIDI tracks, mixer channels and the Cue chat](site/studio.webp)
 
 </div>
 
@@ -38,7 +38,7 @@ This page describes the latest work on `main`. See the [release notes](https://g
 ### A complete studio without it
 
 - **An engine that keeps up.** The audio engine is native Rust. Our [stress test](docs/development.md#performance-checks) plays 98,304 notes on 48 channels while making more than 900 edits in eight seconds, with no missing audio frames.
-- **Compose.** Piano roll, step grid, a rack for every instrument, linked patterns, ghost notes, groove extraction, strum, arpeggiate, humanize, scale tools, and bends and slides for each note. Mix odd meters, tempo ramps and key changes in one song.
+- **Compose.** Piano roll with [chord labels](docs/guide.md#notes-and-drums), step grid, a rack for every instrument, linked patterns, ghost notes, groove extraction, strum, arpeggiate, humanize, scale tools, and bends and slides for each note. Mix odd meters, tempo ramps and key changes in one song.
 - **Tab to complete music.** Write a couple of bars and press **Alt+P** to hear a continuation in your mix. Keep a word, a bar or the whole phrase with **Tab**. It runs locally for drums, melodies, lyrics and arrangements.
 - **Record.** 24-bit takes with a metronome, count-in, punch, loop passes, ratings and comping. MIDI keyboards, pads and controllers connect by themselves.
 - **Edit audio.** Warp markers, time-stretch, pitch and formant shifts, vocal tuning, noise repair, beat and key detection, transient slicing and stem separation, all on your computer.

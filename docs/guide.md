@@ -43,7 +43,9 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 
 ### Updates
 
-**Upgrading from an earlier version?** Save your work, quit Vibe and install the [download for your platform](https://github.com/cristonj/VibeDAW/releases/tag/v0.13.0). Vibe 0.12.1 and earlier can’t update themselves, because the repository was renamed. They show **Unexpected download location**. Install 0.13.0 or newer by hand once and later updates work inside Vibe again.
+**Already on 0.13.0?** Open **Settings → Updates & about → Check now** to get the next release. The **Update all** button described below is available starting in 0.13.1.
+
+**Upgrading from 0.12.1 or earlier?** Save your work, quit Vibe and install the [download for your platform](https://github.com/cristonj/VibeDAW/releases/tag/v0.13.0). Vibe 0.12.1 and earlier can’t update themselves, because the repository was renamed. They show **Unexpected download location**. Install the latest release by hand once and later updates work inside Vibe again.
 
 Choose **Update all** in **Settings → Updates & about** or **Settings → Providers**. The same button appears in the footer when a new Vibe release is available. One click checks for Vibe, runs the supported client updates in sequence and downloads any newer Vibe release. You can keep working while it runs. **Updates & about** shows progress and the result for each client. A failed update won’t stop the rest. Finish any busy requests and run **Update all** again for skipped clients.
 
@@ -93,12 +95,12 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 - **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
 - **Editing** has the grid, new-note defaults and Tab suggestions. **Shortcuts** lists every key. You can change all but the standard ones, such as copy, paste, arrows and Esc. Tooltips and menus show the keys you chose.
 - **Cue** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain. **What Cue remembers** lists its notes, with **Forget** beside each one.
-- **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
+- **Providers** connects accounts and local servers. **Usage** shows activity by provider, model and day. See [Plans, limits and usage](#plans-limits-and-usage).
 - **Files & sharing** shows what Vibe keeps on this computer and clears it.
 
 **Reset layout** under **General** restores the default view. **Restore defaults** under **Updates & about** resets everything except projects, accounts and what you wrote to Cue.
 
-![Settings with the plan limits of three providers](../site/settings.webp)
+![Provider settings with Update all, Add provider and account limits](../site/settings.webp)
 
 ### Record a take
 
@@ -141,7 +143,7 @@ Select a clip to open its editor. **Listen** (Shift+Space) plays the selected cl
 - **Groove** captures timing and dynamics from the active MIDI clip or detected attacks from an audio clip. Choose a grid, name the pattern and extract it. Reusing a name replaces that groove. Choose a saved groove and adjust strength, or remove it from the song.
 - Scale, ramp or compress velocity. Set fixed lengths, scale durations or choose legato or staccato. Transpose by semitones, octaves or scale degrees. Key shading and snap follow the key at each position. Strum, arpeggiate, chop, glue, reverse and invert are also available.
 
-The **Chords** row below the piano roll names chords in the active clip as you edit. Repeated strums share one label. **G5** means a G power chord and **C/E** means C major with E in the bass. Hover over a short segment to read a name that won’t fit.
+The **Chords** row below the piano roll names chords in the active clip as you edit. Repeated strums share one label. A chord can change when a note ends, even before you play another note. **G5** means a G power chord and **C/E** means C major with E in the bass. Hover over a short segment to read a name that won’t fit.
 
 **Show lane** opens velocity, pitch bend, modulation, expression, sustain, pressure or a numbered CC. Drag the divider to resize it. Draw freely, draw a line, paint grid steps, move a point or erase a range. Erasing velocity sets it to zero. A point holds its value unless Glide connects it to the next point. Right-click a point to type a value or change its glide. Bend uses semitones. The other lanes use 0 to 1.
 
@@ -173,7 +175,7 @@ Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in t
 
 Choose a one- or two-bar count-in and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
-![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.webp)
+![MIDI notes and the velocity lane in the Last Light piano roll](../site/piano.webp)
 
 ![Step grid with a three-clap fill at the end of bar eight](../site/drums.webp)
 
@@ -435,6 +437,8 @@ These clients start a fresh session per message with recent chat and song detail
 
 In **Settings → Providers → Add provider**, search by client name or choose **Agents** or **Local**. **Set up** shows the command or port. **Connect** asks for models without sending a prompt or song. Choose a model from the Cue menu before sending. Use **Configure** to change settings or remove a connection.
 
+![Add provider with local servers, agent clients and a search field](../site/catalog.webp)
+
 **Agents** include GitHub Copilot CLI, Mistral Vibe, Kimi Code, Qwen Code, Kiro CLI, Factory Droid, JetBrains Junie, Goose and Pi through the pi-acp adapter. Use the setup link to install each client and sign in through it. Choose its executable if Vibe cannot find it. Some clients expose only their account default or need an adapter that supports Cue’s song tools. Newer ACP model selectors and the original ACP model list are both supported.
 
 **Custom ACP** accepts up to eight named clients that speak Agent Client Protocol over standard input and output. Choose a trusted executable and enter one literal argument per line. There is no shell expansion. Vibe saves arguments in local preferences in plain text. Keep credentials in the client. Check that the client’s tools, permissions and data policy suit your work. Clients run as your user and can have their own tools and network access.
@@ -446,6 +450,8 @@ In **Settings → Providers → Add provider**, search by client name or choose 
 **Settings → Providers** has a card for each provider. It shows the installed version and any account or limit details the integration supports. The switch turns a provider off in Vibe only and leaves its client signed in. A provider that is answering a thread cannot be turned off or updated until it finishes. The others are not affected. Where available, **Sign out…** signs its client out for every app on this computer, after asking. Vibe reads limits through the client itself, when you open the page or press **Refresh**, and sends no message to do it.
 
 **Settings → Usage** counts Cue activity on this computer. Choose 7 days, 30 days or all retained history. Select **Tokens**, **Est. cost**, **Messages** or **Working** to change the chart. Select a provider in the legend to filter the chart and totals. Choose **All** to compare providers again. Hover over a bar to see the dates and amounts. Longer periods group nearby days. Switch between **Models** and **Days** for the breakdown.
+
+![Usage by provider with a daily chart, cached tokens and a model breakdown](../site/usage.webp)
 
 Input, cache hits and output are shown separately. Token counts depend on what the client reports. A dash means no data. Select a model row to set USD rates per million input, cached input and output tokens. The estimate uses those rates for all dates and shows the share of reported tokens covered by them. It excludes unpriced models and cannot account for subscriptions, free allowances or tiered pricing. Use **Clear** in the rate editor to remove a rate.
 
