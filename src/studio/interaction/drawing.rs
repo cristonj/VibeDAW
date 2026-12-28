@@ -146,11 +146,17 @@ fn chords_land_in_the_key_and_escape_takes_them_back() {
     r.draw(&[(1.1, 62)]);
     let pitches = |r: &Roll| r.notes().iter().map(|n| n.1).collect::<Vec<_>>();
     assert_eq!(pitches(&r), [62, 65, 69]);
+    let out = r.h.tick(vec![]);
+    let chord = Harness::ink(&out, "Dm");
+    assert!(chord.left() > r.at(1., 62).x && chord.right() < r.at(1.5, 62).x);
     assert_eq!(r.h.studio.notes_selected.len(), 3);
     // In key, the arrows move the chord by steps of the scale.
     r.h.studio.in_key = true;
     r.h.key(Key::ArrowUp);
     assert_eq!(pitches(&r), [64, 67, 71]);
+    let out = r.h.tick(vec![]);
+    assert!(Harness::spots(&out, "Dm").is_empty());
+    Harness::ink(&out, "Em");
     r.h.key(Key::ArrowDown);
     assert_eq!(pitches(&r), [62, 65, 69]);
     let at = r.at(4.1, 60);
@@ -160,6 +166,33 @@ fn chords_land_in_the_key_and_escape_takes_them_back() {
     assert_eq!(r.notes().len(), 3);
     r.button(at, PointerButton::Primary, false, Modifiers::NONE);
     assert_eq!(r.notes().len(), 3);
+}
+
+#[test]
+fn articulation_choices_fit_on_one_line_and_still_select() {
+    let mut h = Harness::piano_roll([60, 64, 67]);
+    // Leave room for the inline expression controls beside the drawing tools.
+    h.size.x = 2100.;
+    h.scale = 1.25;
+    h.studio.note = Some(0);
+    h.studio.notes_selected.insert(0);
+    h.tick(vec![]);
+    h.click("Normal");
+    let out = h.tick(vec![]);
+    for name in ["Staccato", "Pizzicato"] {
+        let label = Harness::ink(&out, name);
+        assert!(label.height() < 20., "{name} wrapped: {label:?}");
+    }
+    h.click("Pizzicato");
+    assert_eq!(
+        h.studio.selected().unwrap().notes[0]
+            .expression
+            .articulation,
+        Articulation::Pizzicato
+    );
+    h.click("Pizzicato");
+    h.key(Key::Escape);
+    assert!(Harness::spots(&h.tick(vec![]), "Staccato").is_empty());
 }
 
 #[test]

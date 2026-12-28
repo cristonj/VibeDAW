@@ -139,6 +139,8 @@ Select a clip to open its editor. **Listen** (Shift+Space) plays the selected cl
 - **Groove** captures timing and dynamics from the active MIDI clip or detected attacks from an audio clip. Choose a grid, name the pattern and extract it. Reusing a name replaces that groove. Choose a saved groove and adjust strength, or remove it from the song.
 - Scale, ramp or compress velocity. Set fixed lengths, scale durations or choose legato or staccato. Transpose by semitones, octaves or scale degrees. Key shading and snap follow the key at each position. Strum, arpeggiate, chop, glue, reverse and invert are also available.
 
+The **Chords** row below the piano roll names chords in the active clip as you edit. Repeated strums share one label. **G5** means a G power chord and **C/E** means C major with E in the bass. Hover over a short segment to read a name that won’t fit.
+
 **Show lane** opens velocity, pitch bend, modulation, expression, sustain, pressure or a numbered CC. Drag the divider to resize it. Draw freely, draw a line, paint grid steps, move a point or erase a range. Erasing velocity sets it to zero. A point holds its value unless Glide connects it to the next point. Right-click a point to type a value or change its glide. Bend uses semitones. The other lanes use 0 to 1.
 
 Select notes to adjust the incoming and outgoing bend, pressure, timbre, pan and articulation. In compact layouts open **Note** or right-click a note and choose **Expression**. Drag either round bend handle vertically on a wide selected note.
