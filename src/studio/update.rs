@@ -293,6 +293,7 @@ impl eframe::App for Studio {
             return;
         }
         self.poll(ctx);
+        self.media_commands(ctx);
         if self.capture.is_some() {
             self.showcase_meters();
         }
@@ -547,10 +548,7 @@ impl eframe::App for Studio {
                     "https://github.com/rsms/inter/blob/v4.1/LICENSE.txt",
                 );
                 ui.hyperlink_to("Shared Icons", "https://github.com/cristonj/shared-icons");
-                ui.hyperlink_to(
-                    "Source and licenses",
-                    "https://github.com/cristonj/Vibe-DAW",
-                );
+                ui.hyperlink_to("Source and licenses", "https://github.com/cristonj/VibeDAW");
             });
         }
         self.project_window(ctx);
@@ -567,6 +565,7 @@ impl eframe::App for Studio {
         self.guide_finish(ctx);
         self.sync_panel_defaults(auto_panels);
         self.play_control_sound(ctx);
+        self.publish_playback(ctx, native);
         self.capture(ctx);
         if self.workspace.switched {
             self.workspace.switched = false;

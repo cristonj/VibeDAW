@@ -51,6 +51,7 @@ pub struct Studio {
     pub(super) pending: Option<Action>,
     pub(super) closing: bool,
     pub(super) player: Option<audio::Player>,
+    pub(super) media: Option<media::Session>,
     pub(crate) playing: bool,
     pub beat: f32,
     /// Where playback started. Stop goes back there.
@@ -192,6 +193,7 @@ impl Studio {
             pending: None,
             closing: false,
             player: None,
+            media: None,
             playing: false,
             beat: 0.,
             play_origin: 0.,

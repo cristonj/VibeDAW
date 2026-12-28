@@ -283,6 +283,7 @@ impl Studio {
     }
     /// Return to where playback started. Once there, go to bar 1.
     pub(crate) fn stop(&mut self) {
+        self.media = None;
         self.producer.listening.stop_pending();
         let again = !self.playing && self.beat == self.play_origin;
         self.playing = false;

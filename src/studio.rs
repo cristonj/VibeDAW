@@ -24,6 +24,7 @@ mod link;
 pub(crate) mod loudness;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_app;
+mod media;
 pub(crate) mod metronome;
 mod mix;
 mod palette;

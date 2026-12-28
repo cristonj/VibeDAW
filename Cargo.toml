@@ -38,6 +38,8 @@ zstd = "0.14.5"
 time = { version = "0.3.55", features = ["formatting", "parsing"] }
 rustfft = "6.4.1"
 midir = "0.10"
+# Keep the same windows and zbus versions used by the audio and UI backends.
+playwire = "~2.1.0"
 libloading = "0.8"
 pulldown-cmark = { version = "0.13", default-features = false }
 roxmltree = "0.21"
