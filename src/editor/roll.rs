@@ -1,6 +1,7 @@
 //! Piano roll and drum step grid with shared note gestures and auditioning.
 
 use super::*;
+mod chords;
 pub(crate) mod draw;
 pub(super) mod expression;
 mod lane;
@@ -189,18 +190,36 @@ impl Studio {
         let ppb = (base * scale).clamp(fit, (base * ZOOM_MAX).max(fit));
         scale = ppb / base;
         let w = key + ppb * length;
-        let reserve = if !drums && lane.open {
-            lane.height.min((ui.available_height() - 68.).max(0.))
+        let preview = tools_ui::preview(ui.ctx());
+        let preview_clip = preview
+            .as_ref()
+            .and_then(|p| p.tracks.get(self.track)?.clips.get(self.clip?));
+        let chords = if drums {
+            None
+        } else {
+            let clip = preview_clip.unwrap_or_else(|| self.selected().unwrap());
+            chords::labels(ui, &self.project, clip)
+        };
+        let chord_height = if chords.is_some() {
+            chords::HEIGHT + ui.spacing().item_spacing.y
         } else {
             0.
         };
-        let h = ui.available_height() - reserve - if w > width + 1. { 12. } else { 1. };
+        let available = ui.available_height() - chord_height;
+        let reserve = if !drums && lane.open {
+            lane.height.min((available - 68.).max(0.))
+        } else {
+            0.
+        };
+        let h = available - reserve - if w > width + 1. { 12. } else { 1. };
         // The height that fits this clip, until the rows get one of their own.
         let fitted = zoom_id.with("fitted");
         let mut row = if drums {
             ((h - 19.) / rows as f32).max(15.)
         } else {
-            let auto = ((h - 19.) / 14.).clamp(15., 23.);
+            // Adding the first chord during a stroke must not move the keys
+            // under the pointer. Only Fit notes needs the reduced height.
+            let auto = ((h + chord_height - 19.) / 14.).clamp(12., 23.);
             let opened = ui.data(|d| d.get_temp::<f32>(fitted)).is_none();
             if fit_notes || opened {
                 let mut pitches = self.selected().unwrap().notes.iter().map(|n| n.pitch);
@@ -208,7 +227,10 @@ impl Studio {
                 let (low, high) = first.map_or((60, 60), |p| {
                     pitches.fold((p, p), |(a, b), p| (a.min(p), b.max(p)))
                 });
-                let whole = (h - 19.) / (f32::from(high - low) + 3.);
+                // In a short dock, fit the bass as well as the higher voices
+                // even after reserving space for their chord names.
+                let minimum = if chords.is_some() { 5. } else { 7. };
+                let whole = ((h - 19.) / (f32::from(high - low) + 3.)).max(minimum);
                 ui.data_mut(|d| d.insert_temp(fitted, whole));
                 if fit_notes {
                     self.panes.pitch_height = None;
@@ -220,7 +242,7 @@ impl Studio {
             }
             let whole = ui.data(|d| d.get_temp::<f32>(fitted)).unwrap_or(auto);
             let height = self.panes.pitch_height.unwrap_or(whole.min(auto));
-            height.clamp(7., 40.)
+            height.clamp(5., 40.)
         };
         let mut scroll = ScrollArea::both()
             .scroll_source(scroll_area::ScrollSource {
@@ -243,7 +265,7 @@ impl Studio {
         }
         let prev_row = ui.data(|d| d.get_temp::<f32>(zoom_id.with("row")));
         if let Some(wheel) = wheel.filter(|w| w.y != 1. && !drums) {
-            let next = (row * wheel.y).clamp(7., 40.);
+            let next = (row * wheel.y).clamp(row.min(7.), 40.);
             let top = ui.data(|d| d.get_temp::<f32>(zoom_id.with("top")));
             let top = top.unwrap_or((127 - self.pitch_top) as f32 * row);
             let to = zoom::under(top, (wheel.at.y - 19.).max(0.), next / row);
@@ -298,7 +320,7 @@ impl Studio {
         let mut audition = None;
         let mut octave = 0;
         let meter = self.transport_meter().clone();
-        if reserve > 0. {
+        if reserve > 0. || chords.is_some() {
             scroll = scroll.max_height(h.max(40.)).auto_shrink([false, false]);
         }
         // Drum hits need a cell to sit in, even with the grid off.
@@ -517,11 +539,7 @@ impl Studio {
             }
             let over = ui.rect_contains_pointer(p.clip_rect().intersect(grid));
             self.eraser = self.arm_eraser(ui, over, !drums && !picks, &spot);
-            let preview = tools_ui::preview(ui.ctx());
-            let c = preview
-                .as_ref()
-                .and_then(|p| p.tracks.get(self.track)?.clips.get(self.clip?))
-                .unwrap_or_else(|| self.selected().unwrap());
+            let c = preview_clip.unwrap_or_else(|| self.selected().unwrap());
             let mut bend = None;
             let index = expression::Index::get(ui, c);
             let head = self.cursor_beat() - c.start;
@@ -1053,15 +1071,12 @@ impl Studio {
             d.insert_temp(zoom_id.with("row"), row);
         });
         if !drums {
+            let x = result.inner_rect.left() + key - result.state.offset.x;
+            if let Some(labels) = chords {
+                chords::draw(ui, &labels, x, ppb, key, accent);
+            }
             if reserve > 12. {
-                lane.draw(
-                    ui,
-                    self,
-                    result.inner_rect.left() + key - result.state.offset.x,
-                    ppb,
-                    key,
-                    reserve,
-                );
+                lane.draw(ui, self, x, ppb, key, reserve);
             }
             lane.save(ui);
             self.pitch_top = (127 - (result.state.offset.y / row).round() as i32).clamp(0, 127);
