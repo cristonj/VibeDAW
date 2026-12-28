@@ -66,6 +66,15 @@ fn previews() {
     assert_ne!(a["path"], b["path"]);
     assert_eq!(fs::read(a["path"].as_str().unwrap()).unwrap(), b"A");
     assert_eq!(fs::read(new["path"].as_str().unwrap()).unwrap(), b"RIFF");
+
+    let folder = tmp.path().join("previews");
+    for id in ["ac", "ad", "ae", "af"] {
+        render(id, "01").unwrap();
+    }
+    let keep = folder.join("aa-02.wav");
+    trim_previews(&folder, &keep, "aa-", false, 1).unwrap();
+    assert!(keep.exists() && Path::new(a["path"].as_str().unwrap()).exists());
+    assert_eq!(fs::read_dir(folder).unwrap().count(), 6); // Four mixes and two snippets.
 }
 
 #[test]
@@ -99,6 +108,9 @@ fn local_ffi() {
     );
     let server = rt.spawn(async move {
         let mut peer = None;
+        // Hold the replies alive until the caller receives them. Waiting for a
+        // peer that already dropped its endpoint can cost a full idle timeout.
+        let mut connections = Vec::new();
         for (request, reply) in [
             (
                 json!({"type":"pair","ticket":B64.encode([9;16])}),
@@ -119,19 +131,23 @@ fn local_ffi() {
             tx.write_all(reply.to_string().as_bytes()).await.unwrap();
             tx.finish().unwrap();
             if request["type"] == "list" {
-                for _ in 0..2 {
+                for op in ["song", "song", "preview"] {
                     let (mut tx, mut rx) = conn.accept_bi().await.unwrap();
                     let req: Value =
                         serde_json::from_slice(&rx.read_to_end(512).await.unwrap()).unwrap();
-                    assert_eq!(req["type"], "song");
-                    tx.write_all(br#"{"type":"result","song":{"id":"ab","revision":"12"}}"#)
-                        .await
-                        .unwrap();
+                    assert_eq!(req["type"], op);
+                    let reply: &[u8] = if op == "preview" {
+                        br#"{"type":"result","revision":"12","audio":"UklGRg=="}"#
+                    } else {
+                        br#"{"type":"result","song":{"id":"ab","revision":"12"}}"#
+                    };
+                    tx.write_all(reply).await.unwrap();
                     tx.finish().unwrap();
                 }
             }
-            conn.closed().await;
+            connections.push(conn);
         }
+        (host, connections)
     });
     assert_eq!(
         call(json!({"type":"core.pair","code":code})),
@@ -150,8 +166,20 @@ fn local_ffi() {
         true
     );
     assert!(call(json!({"type":"core.cachedSong","id":"../ab"}))["message"].is_string());
+    // The saved pairing can become inaccessible between tracks on iPhone.
+    let saved = tmp.path().join("connect.json");
+    let locked = tmp.path().join("locked");
+    fs::rename(&saved, &locked).unwrap();
+    let req = json!({"type":"preview","id":"ab","revision":"12"});
+    let mix = call(req.clone());
+    assert_eq!(fs::read(mix["path"].as_str().unwrap()).unwrap(), b"RIFF");
+    assert_eq!(call(req.clone())["path"], mix["path"]);
+    assert_eq!(call(json!({"type":"song.edit"}))["type"], "error");
+    fs::rename(locked, saved).unwrap();
     assert_eq!(call(json!({"type":"core.unlink"}))["type"], "result");
+    assert_eq!(call(req)["type"], "error");
     rt.block_on(server).unwrap();
+    fs::remove_dir(tmp.path().join("Playback")).unwrap(); // empty, like the initial Swift setup
     assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
     assert_eq!(
         call(json!({"type":"list"}))["message"],

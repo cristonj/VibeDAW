@@ -2,7 +2,6 @@
 import { Usage } from "./Usage";
 import React, { useEffect, useState, useCallback } from "react";
 import {
-  ActivityIndicator,
   Linking,
   Pressable,
   RefreshControl,
@@ -13,7 +12,8 @@ import {
   TextInput,
   View,
 } from "react-native";
-import { PlaybackProvider, MiniPlayer } from "./Playback";
+import { PlaybackProvider, MiniPlayer, useLibraryPlayer } from "./Playback";
+import { Playlists, forgetPlaylists } from "./Playlists";
 import {
   NavigationContainer,
   DarkTheme,
@@ -67,7 +67,7 @@ import Song from "./Song";
 import Thread from "./Thread";
 void SplashScreen.preventAutoHideAsync().catch(() => {});
 const PRIVACY =
-  "https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#privacy-and-provider-terms";
+  "https://github.com/cristonj/VibeDAW/blob/main/docs/guide.md#privacy-and-provider-terms";
 const Stack = createNativeStackNavigator<Routes>();
 function Pair({ done }: { done: () => void }) {
   const [code, set] = useState(""),
@@ -118,7 +118,8 @@ function Pair({ done }: { done: () => void }) {
             style={{ textAlign: "center", marginTop: 12, maxWidth: 310 }}
           >
             On your computer, open Projects, then Connect. Turn on Host on this
-            computer and choose Pair a device.
+            computer and choose Pair a device. A paired phone can read and edit
+            every project in that library.
           </Txt>
         </View>
         {scan && (
@@ -197,6 +198,7 @@ function Pair({ done }: { done: () => void }) {
   );
 }
 function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
+  const { play, close } = useLibraryPlayer();
   const [settings, openSettings] = useState(false);
   const [query, search] = useState(""),
     [byName, sort] = useState(false);
@@ -288,7 +290,10 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 danger: true,
                 on: async () => {
                   try {
+                    close();
+                    const real = !demo;
                     await unlink();
+                    if (real) forgetPlaylists();
                     reset();
                   } catch (e) {
                     fail(explain(e));
@@ -308,7 +313,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
           </Menu>
         ),
       }),
-    [navigation, reset, usage],
+    [navigation, reset, usage, close],
   );
   return (
     <>
@@ -319,7 +324,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentContainerStyle={{ flexGrow: 1, paddingBottom: 56 }}
+        contentContainerStyle={{ flexGrow: 1, paddingBottom: 108 }}
         refreshControl={
           <RefreshControl
             refreshing={busy}
@@ -330,6 +335,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
         ListHeaderComponent={
           <>
             <NewSong navigation={navigation} />
+            <Playlists items={items} play={play} />
             {demo && (
               <Txt
                 role="footnote"
@@ -378,7 +384,10 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
               key={item.id}
               inset={74}
               last={i === results.length - 1}
-              on={() => navigation.navigate("Song", item)}
+              on={() => {
+                close();
+                navigation.navigate("Song", item);
+              }}
             >
               <View style={[s.row, { gap: 14 }]}>
                 <View
@@ -435,17 +444,33 @@ export default function App() {
     [font.medium]: require("@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf"),
     [font.bold]: require("@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf"),
   });
-  function check() {
-    fail("");
-    status()
-      .then((x) => set(x.paired))
-      .catch((e) => fail(explain(e)));
-  }
-  useEffect(check, []);
-  const { width } = useWindowDimensions();
-  const ready = (loaded || !!fontError) && (paired !== undefined || !!error);
+  const [attempt, retry] = useState(0);
+  const [slow, setSlow] = useState(false);
   useEffect(() => {
-    if (ready) void SplashScreen.hideAsync().catch(() => {});
+    let current = true;
+    status()
+      .then((x) => {
+        if (current) set(x.paired);
+      })
+      .catch((e) => {
+        if (current) fail(explain(e));
+      });
+    return () => {
+      current = false;
+    };
+  }, [attempt]);
+  const { width } = useWindowDimensions();
+  // A slow font can finish after first paint. A stalled pairing check must
+  // leave the user a way to retry even when the native promise never settles.
+  const ready =
+    slow || !!error || ((loaded || !!fontError) && paired !== undefined);
+  useEffect(() => {
+    if (ready) {
+      void SplashScreen.hideAsync().catch(() => {});
+      return;
+    }
+    const timer = setTimeout(() => setSlow(true), 6000);
+    return () => clearTimeout(timer);
   }, [ready]);
   const navRef = useNavigationContainerRef<Routes>();
   const [routeName, setRouteName] = useState("Songs");
@@ -455,15 +480,25 @@ export default function App() {
       {!ready ? (
         <Launch />
       ) : paired === undefined ? (
-        error ? (
-          <SafeAreaView style={[s.fill, { justifyContent: "center" }]}>
-            <EmptyState title="Couldn't check pairing" detail={error}>
-              <Button light label="Retry" on={check} />
-            </EmptyState>
-          </SafeAreaView>
-        ) : (
-          <ActivityIndicator color={c.muted} style={s.fill} />
-        )
+        <SafeAreaView style={[s.fill, { justifyContent: "center" }]}>
+          <EmptyState
+            title="Couldn't check pairing"
+            detail={
+              error ||
+              "Checking this phone’s pairing is taking longer than expected."
+            }
+          >
+            <Button
+              light
+              label="Retry"
+              on={() => {
+                fail("");
+                setSlow(false);
+                retry((n) => n + 1);
+              }}
+            />
+          </EmptyState>
+        </SafeAreaView>
       ) : !paired ? (
         <Pair done={() => set(true)} />
       ) : (

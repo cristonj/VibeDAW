@@ -20,7 +20,7 @@ import { usePlayback } from "./Playback";
 import { clock, musicalPosition } from "./motion";
 import { IconPause, IconPlay, icons } from "./icons";
 import { c, tabular } from "./theme";
-import { clockLabel } from "./spoken";
+import { Playhead } from "./Playhead";
 import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { call, supports } from "./connect";
@@ -422,7 +422,6 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
   jump: (track: number) => void;
 }) {
   const playback = usePlayback();
-  const [barWidth, setBarWidth] = useState(1);
   const activeSong =
     playback.song && playback.song.id === id ? playback.song : null;
   if (!activeSong) return null;
@@ -477,60 +476,12 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
               {`${Math.round(activeSong.bpm)} BPM · ${activeSong.key}`}
             </Txt>
           </View>
-          <Pressable
-            accessibilityRole="adjustable"
-            accessibilityLabel="Playhead"
-            accessibilityValue={{
-              text:
-                clockLabel(playback.time) +
-                " of " +
-                clockLabel(activeSong.duration),
-            }}
-            accessibilityActions={[
-              { name: "increment" },
-              { name: "decrement" },
-            ]}
-            onAccessibilityAction={(e) =>
-              playback.seek(
-                playback.time +
-                  (e.nativeEvent.actionName === "increment" ? 5 : -5),
-              )
-            }
-            onLayout={(e) =>
-              setBarWidth(Math.max(1, e.nativeEvent.layout.width))
-            }
-            onPress={(e) => {
-              const ratio = Math.max(
-                0,
-                Math.min(1, e.nativeEvent.locationX / barWidth),
-              );
-              playback.seek(ratio * activeSong.duration);
-            }}
-            style={{
-              // A full-size target that reaches into the space around it.
-              height: 44,
-              marginTop: -12,
-              marginBottom: -10,
-              justifyContent: "center",
-            }}
-          >
-            <View
-              style={{
-                height: 5,
-                borderRadius: 3,
-                backgroundColor: c.subtle,
-                overflow: "hidden",
-              }}
-            >
-              <View
-                style={{
-                  height: 5,
-                  width: `${Math.max(0, Math.min(1, playback.time / Math.max(0.01, activeSong.duration))) * 100}%`,
-                  backgroundColor: c.primary,
-                }}
-              />
-            </View>
-          </Pressable>
+          <Playhead
+            time={playback.time}
+            duration={activeSong.duration}
+            seek={playback.seek}
+            compact
+          />
         </View>
       </View>
       <ScrollView

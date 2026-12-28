@@ -23,6 +23,15 @@ orchard build --project mobile/app --build-profile production --plan-only --sign
 
 `--plan-only` prints the plan without building. To build an ad hoc signed test archive, replace it with `--execute --out <folder>`. Run `orchard sim --help` for simulator options. Before release, also test pairing, the camera, audio and local network access on a real iPhone.
 
+If an Orchard build stops in React Native SVG or Screens, check the CocoaPods header mappings and the React Native minor-version define in the generated xcconfigs. Windows builds with hardlinked pod headers can include the same header under two paths. A link failure for `-lvibe_connect_core` after a successful Rust build can also mean the linker missed the pod’s library search path. Check that it receives `-L` with the absolute path of `mobile/app/modules/vibe-connect/ios/lib`. Keep local toolchain workarounds out of source dependencies.
+
+## Check listening on a real iPhone
+
+1. Pair with a test library containing at least three songs. Create a playlist, change its order and reopen the app. Confirm the list persists and the demo has separate playlists.
+2. Play the list. Lock the phone through two track changes. Check title, position, play, pause, seek, previous and next in Control Center and from a headset. Test shuffle, repeat one, repeat all and the end of a queue.
+3. Pause while a mix loads. Edit the next song on the host and disconnect during a later render. Check that retry or skip works, and that playback stays paused when requested.
+4. Open a song, record a take and return to the list. Check that only one player owns the Lock Screen. Move a test song out of the library and check the unavailable entry. On a test pairing, confirm unlinking clears playlists and leaves the host projects intact.
+
 ## Set the version
 
 1. Set `version` in `mobile/app/app.config.ts` and `mobile/app/package.json`. App Store Connect needs a higher version for each public release.
@@ -58,6 +67,7 @@ Proposed answer: **Data Not Collected**. The owner must confirm it against the s
 
 - The developer runs no server for the app and receives no songs, chats or analytics. There are no accounts, ads or tracking.
 - Songs, mixes and messages travel encrypted between the phone and the paired computer.
+- Only rendered audio in the playback cache uses [Protected Until First User Authentication](https://support.apple.com/guide/security/data-protection-classes-secb010e978a/web) within the Vibe Connect folder. This lets the player open the next mix after the device locks. The app keeps the saved pairing and cached song documents under Complete Protection.
 - The camera scans a pairing QR code. The microphone records vocal takes on request. Takes stay on the phone until the musician sends them to the song, shares them or deletes them. Local network access is used to reach the computer.
 - iroh's discovery and relay services can see IP addresses and device IDs, but not the content. Apple counts data kept by third-party partners as collected, so check iroh's retention policy.
 - Cue runs on the host. The [AI provider's terms](guide.md#privacy-and-provider-terms) apply to what the host sends.

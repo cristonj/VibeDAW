@@ -1,5 +1,6 @@
 Vibe 2.0 is a new app. The web studio it used to open has retired, and the full studio is now a free desktop app for Windows, macOS and Linux. This app pairs with Vibe on your computer.
 
+- Make private playlists of your own songs. Shuffle, repeat or skip tracks from your phone. Use the Lock Screen to control playback.
 - Loop a verse or chorus and keep your place as you change the mix.
 - Edit MIDI clips, adjust the mixer and read sheet music.
 - Paste and copy timed lyrics and SRT subtitles. Rehearse with the teleprompter and record takes with a count-in.

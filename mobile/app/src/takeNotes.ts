@@ -119,6 +119,7 @@ export function placeFinder(tolerance = 0.04) {
  * keeps recording as it was unless the caller says otherwise. */
 export function sharedMode<T>(
   set: (mode: {
+    interruptionMode: "doNotMix";
     allowsRecording: boolean;
     playsInSilentMode: boolean;
     shouldPlayInBackground: boolean;
@@ -128,6 +129,7 @@ export function sharedMode<T>(
   return (record = recording) => {
     recording = record;
     return set({
+      interruptionMode: "doNotMix",
       allowsRecording: record,
       playsInSilentMode: true,
       shouldPlayInBackground: !record,

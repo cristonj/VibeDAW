@@ -7,6 +7,8 @@ Vibe is a companion to a free desktop music studio. Normally it pairs with a com
 5. After about five seconds, the reply shows what it changed. Tap Sheet music inside it to read the part.
 6. To leave, open the menu on the song list and tap "Exit demo".
 
+To test listening, tap Play all on the song list. Tap the player to see the queue, seek or repeat a song. Try pause, play and skip in Control Center. Close the player, open Playlists, tap New, name the list and add two songs. Tap Done, then Play.
+
 To try the editors, tap New song, enter a title and choose Create song. Tap + MIDI, place notes on the grid and tap Save. Tap Lyrics and then + Lyric to enter text or paste an SRT subtitle. Save it, then choose Copy SRT in Lyrics. Demo edits last for this session.
 
 The demo runs on the device with sample songs and scripted Cue replies. It contacts no AI service.
@@ -15,6 +17,6 @@ With a real computer, Cue runs in the desktop app through the AI client the user
 
 The microphone is used for vocal takes, dictation and optional audio messages. The camera scans the pairing QR code. Local network access connects directly to the user's computer. Connections use standard TLS 1.3 over QUIC.
 
-To test real pairing, install Vibe from https://vibedaw.org/, open Projects > Connect > Host on this computer, share a project and choose Pair a device.
+To test real pairing, install Vibe from https://vibedaw.org/, open Projects > Connect > Host on this computer and choose Pair a device. Use a test library. A paired phone can read and edit every project in that library.
 
 Version 2.0 replaces the earlier app, which opened a web studio that has since retired.

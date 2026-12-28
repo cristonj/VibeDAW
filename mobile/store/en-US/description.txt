@@ -3,7 +3,7 @@ Vibe on iPhone is a companion to Vibe, the free, open-source music studio for Wi
 You need Vibe running on a computer to use your own songs. To look around first, tap Try the demo.
 
 HEAR THE MIX
-Your computer renders the song with its own instruments and plug-ins, then sends the mix to your phone.
+Your computer renders the song with its own instruments and plug-ins, then sends the mix to your phone. Play all your songs, shuffle them or make a playlist. Seek, pause and skip from the Lock Screen or Control Center. Vibe loads a song at a time and prepares the next mixes while you listen.
 
 BUILD AN ARRANGEMENT
 Create songs, place MIDI notes, audition patterns and change the mix on your computer from your phone.
@@ -21,15 +21,16 @@ Choose from the models connected on your computer. With Vibe 0.13.1 or later, yo
 
 PAIR ONCE
 1. In Vibe on your computer, open Projects, then Connect, and choose Host on this computer.
-2. Choose Share this project for each song you want on your phone.
-3. Choose Pair a device and scan the code. Each code works once and expires after five minutes.
+2. Choose Pair a device and scan the code with your own iPhone. Each code works once and expires after five minutes.
+3. Open Songs to see your library. New projects appear automatically.
 
 PRIVATE BY DESIGN
 There is no account to create. Songs stay on your computer, and the connection to your phone is encrypted. When a direct connection is not possible, encrypted data passes through a relay. The camera is used only to scan the pairing code.
 
 GOOD TO KNOW
 - Your computer must be on, online and running Vibe.
-- Paired devices can access every song you share.
+- Paired devices can read and edit every project in the host library. Keep your code private.
+- Playlists stay on this phone. Unlinking the computer clears them.
 - Your computer hosts the song and renders each mix. Vocal takes stay on the phone until you send them.
 - Vibe Connect is experimental.
 

@@ -9,7 +9,7 @@ use std::{
     ffi::{CStr, CString, c_char},
     fs,
     io::{BufWriter, Cursor, ErrorKind, Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
@@ -24,7 +24,7 @@ mod wire;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
 use wire::{ALPN, LIMIT, OFFLINE, parse};
 static RT: OnceLock<Runtime> = OnceLock::new();
-static CLIENT: Mutex<Option<Endpoint>> = Mutex::const_new(None);
+static CLIENT: Mutex<Option<Client>> = Mutex::const_new(None);
 static SESSION: Mutex<Option<(EndpointId, Connection)>> = Mutex::const_new(None);
 type Progress = Arc<AtomicUsize>;
 static DOWNLOADS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, Progress>>> =
@@ -42,13 +42,26 @@ struct Device {
     host: EndpointId,
 }
 
-// Endpoints are cheap handles. Hold the lock only to swap them, so a long
-// preview render never blocks Producer polling.
-async fn remote(device: &Device, body: &[u8], progress: Option<&Progress>) -> Result<Value> {
-    ensure!(body.len() <= LIMIT, "Request too large.");
-    let key = SecretKey::from_bytes(&device.key);
-    let mut client = CLIENT.lock().await;
-    if client.as_ref().map(Endpoint::id) != Some(key.public()) {
+impl Device {
+    fn read(dir: &Path) -> Result<Option<Self>> {
+        match fs::read(dir.join("connect.json")) {
+            Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Client {
+    root: PathBuf,
+    host: EndpointId,
+    ep: Endpoint,
+}
+
+impl Client {
+    async fn open(dir: &Path, device: &Device) -> Result<Self> {
+        let key = SecretKey::from_bytes(&device.key);
         let mut builder = Endpoint::builder(presets::N0).secret_key(key);
         if let Ok(url) = std::env::var("VIBE_RELAY_URL") {
             builder = builder.relay_mode(iroh::RelayMode::Custom(
@@ -61,11 +74,40 @@ async fn remote(device: &Device, body: &[u8], progress: Option<&Progress>) -> Re
                 .relay_mode(iroh::RelayMode::Disabled)
                 .clear_address_lookup();
         }
-        *client = Some(builder.bind().await.context(OFFLINE)?);
+        Ok(Self {
+            root: dir.into(),
+            host: device.host,
+            ep: builder.bind().await.context(OFFLINE)?,
+        })
     }
-    let ep = client.clone().context(OFFLINE)?;
-    drop(client);
-    let addr = iroh::EndpointAddr::from(device.host);
+
+    // Reuse the already paired endpoint for playback while iOS protects the
+    // device file. Keep writes, status and new sessions tied to that file.
+    async fn get(dir: &Path, op: &str) -> Result<Self> {
+        let mut current = CLIENT.lock().await;
+        let live = current.as_ref().filter(|c| c.root == dir);
+        if matches!(op, "song" | "preview")
+            && let Some(c) = live
+        {
+            return Ok(c.clone());
+        }
+        let device = Device::read(dir)?.context("Pair with a computer first.")?;
+        if let Some(c) = live
+            && c.host == device.host
+            && c.ep.id() == SecretKey::from_bytes(&device.key).public()
+        {
+            return Ok(c.clone());
+        }
+        let client = Self::open(dir, &device).await?;
+        *current = Some(client.clone());
+        Ok(client)
+    }
+}
+
+async fn remote(client: &Client, body: &[u8], progress: Option<&Progress>) -> Result<Value> {
+    ensure!(body.len() <= LIMIT, "Request too large.");
+    let ep = &client.ep;
+    let addr = iroh::EndpointAddr::from(client.host);
     #[cfg(test)]
     let addr = DIRECT.get().cloned().unwrap_or(addr);
     // Older hosts serve one request per connection. Only pool after a host opts in.
@@ -73,7 +115,7 @@ async fn remote(device: &Device, body: &[u8], progress: Option<&Progress>) -> Re
         .lock()
         .await
         .as_ref()
-        .filter(|(id, c)| *id == ep.id() && c.remote_id() == device.host)
+        .filter(|(id, c)| *id == ep.id() && c.remote_id() == client.host)
         .map(|(_, c)| c.clone());
     let pooled = previous.is_some();
     if let Some(conn) = previous.filter(|c| c.close_reason().is_none()) {
@@ -248,26 +290,68 @@ fn preview(dir: &Path, req: &Value, mut reply: Value) -> Result<Value> {
             std::io::copy(&mut source, &mut tmp)?;
         }
         tmp.persist(&path)?;
-        let mut previous = Vec::new();
-        for entry in fs::read_dir(folder)?.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if name.starts_with(&prefix)
-                && (name.ends_with(".wav") || name.ends_with(".flac"))
-                && entry.path() != path
-            {
-                previous.push((entry.metadata()?.modified()?, entry.path()));
-            }
-        }
-        previous.sort_unstable();
-        for (_, file) in previous.into_iter().rev().skip(if snippet { 3 } else { 0 }) {
-            let _ = fs::remove_file(file);
-        }
+        // A successful transfer is usable even if an older file is locked.
+        let _ = trim_previews(&folder, &path, &prefix, snippet, 512 * 1024 * 1024);
         reply["format"] = json!("wav");
         reply["path"] = json!(path);
         reply.as_object_mut().unwrap().remove("audio");
     }
     Ok(reply)
+}
+
+/// Keep the most recent song and its neighbours even if they alone exceed
+/// the byte budget. A playlist must not leave a WAV for every song on disk.
+fn trim_previews(
+    folder: &Path,
+    keep: &Path,
+    prefix: &str,
+    snippet: bool,
+    limit: u64,
+) -> Result<()> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(folder)?.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        if snippet {
+            if !name.starts_with(prefix) || !name.ends_with(".wav") {
+                continue;
+            }
+        } else {
+            let Some((id, rev)) = name
+                .strip_suffix(".wav")
+                .or_else(|| name.strip_suffix(".flac"))
+                .and_then(|s| s.split_once('-'))
+            else {
+                continue;
+            };
+            if !valid(id) || !valid(rev) {
+                continue;
+            }
+            if name.starts_with(prefix) && entry.path() != keep {
+                let _ = fs::remove_file(entry.path());
+                continue;
+            }
+        }
+        let meta = entry.metadata()?;
+        files.push((
+            entry.path() == keep,
+            meta.modified()?,
+            entry.path(),
+            meta.len(),
+        ));
+    }
+    files.sort_unstable();
+    let mut used = 0u64;
+    for (i, (_, _, file, size)) in files.into_iter().rev().enumerate() {
+        used = used.saturating_add(size);
+        if i >= 4 && (snippet || used > limit) {
+            let _ = fs::remove_file(file);
+        }
+    }
+    Ok(())
 }
 
 struct Transfer(u64);
@@ -291,19 +375,20 @@ async fn handle(dir: &Path, body: &[u8]) -> Result<Value> {
         }
         Some("core.unlink") => {
             let _identity = IDENTITY.write().await;
-            let paired = fs::read(&path)
-                .ok()
-                .and_then(|raw| serde_json::from_slice::<Device>(&raw).ok());
+            let paired = Device::read(dir).ok().flatten();
             if let Err(e) = fs::remove_file(path)
                 && e.kind() != ErrorKind::NotFound
             {
                 return Err(e.into());
             }
             if let Some(device) = paired {
-                let folder = dir.join(SecretKey::from_bytes(&device.key).public().to_string());
-                let _ = fs::remove_dir_all(folder);
+                let id = SecretKey::from_bytes(&device.key).public().to_string();
+                let _ = fs::remove_dir_all(dir.join(&id));
+                let _ = fs::remove_dir_all(dir.join("Playback").join(&id));
             }
-            *SESSION.lock().await = None;
+            if let Some((_, session)) = SESSION.lock().await.take() {
+                session.close(0u32.into(), b"unlinked");
+            }
             *CLIENT.lock().await = None;
             Ok(ok)
         }
@@ -315,63 +400,78 @@ async fn handle(dir: &Path, body: &[u8]) -> Result<Value> {
             let device = Device { key, host };
             fs::create_dir_all(dir)?;
             let pair = serde_json::to_vec(&json!({"type":"pair","ticket":ticket}))?;
-            let reply = remote(&device, &pair, None).await?;
+            let paired = Client::open(dir, &device).await?;
+            let reply = remote(&paired, &pair, None).await?;
             if reply["type"] == "error" {
                 return Ok(reply);
             }
             ensure!(reply["type"] == "result", "Invalid pairing response.");
             save(&path, &serde_json::to_vec(&device)?)?;
+            *CLIENT.lock().await = Some(paired);
             Ok(ok)
         }
-        _ => {
-            let identity = IDENTITY.read().await;
-            let device: Option<Device> = match fs::read(&path) {
-                Ok(bytes) => Some(serde_json::from_slice(&bytes)?),
-                Err(e) if e.kind() == ErrorKind::NotFound => None,
-                Err(e) => return Err(e.into()),
-            };
-            drop(identity);
+        Some("core.status" | "core.cachedSong") => {
+            let _identity = IDENTITY.read().await;
+            let device = Device::read(dir)?;
             if req["type"] == "core.status" {
                 return Ok(
                     json!({"type":"result","paired":device.is_some(),"host":device.map(|d|d.host)}),
                 );
             }
             let device = device.context("Pair with a computer first.")?;
+            let id = req["id"].as_str().unwrap_or_default();
+            ensure!(valid(id), "Invalid song id");
+            let key = SecretKey::from_bytes(&device.key).public().to_string();
+            let song = fs::read(dir.join(key).join(format!("{id}.json")))
+                .ok()
+                .and_then(|data| serde_json::from_slice::<Value>(&data).ok());
+            Ok(json!({"type":"result","song":song}))
+        }
+        _ => {
             let op = req["type"].as_str().unwrap_or_default();
             let id = req["id"].as_str().unwrap_or_default();
-            // A fresh pairing has its own cache, even for the same host and song.
-            let folder = dir.join(SecretKey::from_bytes(&device.key).public().to_string());
-            let summary = folder.join(format!("{id}.json"));
-            if op == "core.cachedSong" {
-                ensure!(valid(id), "Invalid song id");
-                let song = fs::read(summary)
-                    .ok()
-                    .and_then(|data| serde_json::from_slice::<Value>(&data).ok());
-                return Ok(json!({"type":"result","song":song}));
-            }
+            let identity = IDENTITY.read().await;
+            let client = Client::get(dir, op).await?;
+            let key = client.ep.id().to_string();
+            let mixes = dir.join("Playback").join(&key);
             if op == "preview"
                 && req["refresh"] != true
                 && valid(id)
                 && let Some(rev) = req["revision"].as_str().filter(|r| valid(r))
             {
-                let file = folder.join("previews").join(format!("{id}-{rev}.wav"));
+                let file = mixes.join("previews").join(format!("{id}-{rev}.wav"));
                 if file.is_file() {
-                    return Ok(json!({"type":"result","path":file,"revision":rev,"format":"wav"}));
+                    let _guard = PREVIEWS.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Ok(cached) = fs::File::open(&file) {
+                        let _ = cached.set_modified(std::time::SystemTime::now());
+                        return Ok(
+                            json!({"type":"result","path":file,"revision":rev,"format":"wav"}),
+                        );
+                    }
                 }
             }
+            drop(identity);
             let transfer = req["transfer"].as_u64().map(Transfer);
             let count = transfer.as_ref().map(|t| {
                 let count = Progress::default();
                 DOWNLOADS.lock().unwrap().insert(t.0, count.clone());
                 count
             });
-            let reply = remote(&device, body, count.as_ref()).await?;
+            let reply = remote(&client, body, count.as_ref()).await?;
             if !matches!(op, "song" | "song.edit" | "preview" | "snippet") {
                 return Ok(reply);
             }
             let _identity = IDENTITY.read().await;
-            let current: Device = serde_json::from_slice(&fs::read(path)?)?;
-            ensure!(current.key == device.key, "This pairing has changed.");
+            ensure!(
+                CLIENT
+                    .lock()
+                    .await
+                    .as_ref()
+                    .is_some_and(|c| c.ep.id() == client.ep.id()
+                        && c.root == dir
+                        && c.host == client.host),
+                "This pairing has changed."
+            );
             if matches!(op, "song" | "song.edit") && valid(id) && reply["song"]["id"] == id {
                 if op == "song"
                     && req["knownRevision"].is_string()
@@ -380,11 +480,13 @@ async fn handle(dir: &Path, body: &[u8]) -> Result<Value> {
                     return Ok(json!({"type":"result","unchanged":true}));
                 }
                 // Cache failure must not turn an applied edit into an apparent failure.
+                let folder = dir.join(key);
+                let summary = folder.join(format!("{id}.json"));
                 if fs::create_dir_all(&folder).is_ok() {
                     let _ = save(&summary, &serde_json::to_vec(&reply["song"])?);
                 }
             }
-            preview(&folder, &req, reply)
+            preview(&mixes, &req, reply)
         }
     }
 }

@@ -99,9 +99,21 @@ export function useMix(
   }, [song.id, pause, move]);
   // Expose Now Playing controls on the iOS Lock Screen & Control Center.
   const activePlayer = inPassage ? excerpt : player;
+  // A paused song keeps its controls, but a different song or a playlist
+  // must take ownership. The old player may already have been released.
+  useEffect(
+    () => () => {
+      if (Platform.OS !== "web") {
+        try {
+          activePlayer.clearLockScreenControls();
+        } catch {}
+      }
+    },
+    [activePlayer, song.id],
+  );
   useEffect(() => {
     if (Platform.OS === "web") return;
-    if (!playing) return;
+    if (!playing || !song.id) return;
     try {
       activePlayer.setActiveForLockScreen(
         true,
@@ -115,7 +127,7 @@ export function useMix(
         },
       );
     } catch {}
-  }, [playing, activePlayer, song.name, song.bpm]);
+  }, [playing, activePlayer, song.id, song.name, song.bpm]);
   useEffect(() => {
     if (!playable) pause();
     const forced = retry !== lastRetry.current;
