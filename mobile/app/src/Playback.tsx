@@ -3,7 +3,7 @@ import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMix } from "./useMix";
 import type { Loop } from "./loop";
-import { musicalPosition } from "./motion";
+import { clock, musicalPosition } from "./motion";
 import { IconPause, IconPlay } from "./icons";
 import { Txt, s } from "./ui";
 import { c, tabular } from "./theme";
@@ -35,6 +35,8 @@ type PlaybackValue = Mix & {
   bind: (song: Song, verified: boolean) => void;
 };
 
+// Dictation only needs pause. Keep the microphone off the playhead clock.
+const PauseContext = createContext<Mix["pause"] | null>(null);
 const PlaybackContext = createContext<PlaybackValue | null>(null);
 
 export function PlaybackProvider({ children }: { children: React.ReactNode }) {
@@ -66,7 +68,9 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
     <PlaybackContext.Provider
       value={{ ...mix, song, verified, loop, range, setLoop, bind }}
     >
-      {children}
+      <PauseContext.Provider value={mix.pause}>
+        {children}
+      </PauseContext.Provider>
     </PlaybackContext.Provider>
   );
 }
@@ -77,8 +81,10 @@ export function usePlayback() {
   return ctx;
 }
 
-function clock(n: number) {
-  return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
+export function usePause() {
+  const pause = useContext(PauseContext);
+  if (!pause) throw new Error("usePause must be used inside PlaybackProvider");
+  return pause;
 }
 
 /** Persistent bottom mini-player shown outside the Song screen while a track is loaded. */
@@ -142,7 +148,9 @@ export function MiniPlayer({ onOpen }: { onOpen: (song: Song) => void }) {
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={playing ? "Pause" : "Play"}
+            accessibilityLabel={
+              pending ? "Cancel playback" : playing ? "Pause" : "Play"
+            }
             onPress={toggle}
             style={{
               width: 44,

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { ScrollView, TextInput, View } from "react-native";
+import { ScrollView, TextInput, View, useWindowDimensions } from "react-native";
 import { icons, IconArrowUp, IconCheck, IconPencil, IconX } from "./icons";
 import { shift, waiting, type Waiting } from "./state";
 import { IconButton, Notice, Sheet, Txt, explain } from "./ui";
@@ -20,6 +20,7 @@ export function Queue({
     [text, type_] = useState(""),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
+  const { height } = useWindowDimensions();
   const items = waiting(queue);
   const list = JSON.stringify(queue);
   // Cue may take the next message while this is open.
@@ -38,7 +39,7 @@ export function Queue({
     }
   }
   return (
-    <Sheet open close={close}>
+    <Sheet open locked={busy} close={close}>
       <Txt role="title" weight="bold">
         Up next
       </Txt>
@@ -51,9 +52,8 @@ export function Queue({
         </View>
       )}
       <ScrollView
-        style={{ maxHeight: 380, marginTop: 8 }}
+        style={{ maxHeight: Math.min(380, height * 0.45), marginTop: 8 }}
         keyboardShouldPersistTaps="handled"
-        automaticallyAdjustKeyboardInsets
       >
         {items.map((item, i) => (
           <View
@@ -105,11 +105,15 @@ export function Queue({
                       icon={IconCheck}
                       label="Save the message"
                       disabled={busy || !text.trim()}
-                      on={() =>
+                      on={() => {
+                        const trimmed = text.trim();
+                        if (trimmed === item.text) return edit(undefined);
                         void change(
-                          items.map((x) => (x === item ? { ...x, text } : x)),
-                        )
-                      }
+                          items.map((x) =>
+                            x === item ? { ...x, text: trimmed } : x,
+                          ),
+                        );
+                      }}
                     />
                   </>
                 ) : (

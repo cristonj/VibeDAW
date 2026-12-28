@@ -51,5 +51,4 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/app/package-lock.json
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: npm test
-      - run: npx tsc --noEmit
+      - run: npm run verify

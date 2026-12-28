@@ -13,10 +13,16 @@ function keep() {
 export const read = (song: string, thread: string | null) =>
   all[draftKey(song, thread)] ?? "";
 export function write(song: string, thread: string | null, text: string) {
-  if (read(song, thread) === text) return;
-  all = withDraft(all, draftKey(song, thread), text);
+  const normalized = text.trim() ? text : "";
+  if (read(song, thread) === normalized) return;
+  all = withDraft(all, draftKey(song, thread), normalized);
+  if (!normalized) return keep();
   clearTimeout(timer);
   timer = setTimeout(keep, 400);
+}
+/** Persist any pending debounced draft immediately (e.g. when leaving or backgrounding). */
+export function flush() {
+  if (timer !== undefined) keep();
 }
 /** Drafts belong to the computer this phone was linked to. */
 export function forget() {

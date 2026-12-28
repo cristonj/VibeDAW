@@ -9,7 +9,7 @@ BUILD AN ARRANGEMENT
 Create songs, place MIDI notes, audition patterns and change the mix on your computer from your phone.
 
 WRITE AND REHEARSE
-Write lyrics, time syllables and follow the teleprompter. Record vocal takes on the phone and choose which to share.
+Paste lyrics or SRT subtitles, time syllables and follow the teleprompter. Copy your words as text, timed LRC or SRT. Loop a section and record a take with a count-in. Choose which takes to send back to the song.
 
 READ THE SCORE
 Open a shared song as sheet music.
@@ -30,7 +30,7 @@ There is no account to create. Songs stay on your computer, and the connection t
 GOOD TO KNOW
 - Your computer must be on, online and running Vibe.
 - Paired devices can access every song you share.
-- Recording and detailed editing happen on the computer.
+- Your computer hosts the song and renders each mix. Vocal takes stay on the phone until you send them.
 - Vibe Connect is experimental.
 
 Vibe is MIT licensed. Download the studio or read the source at vibedaw.org.

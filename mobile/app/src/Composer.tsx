@@ -4,6 +4,7 @@
 import React, { useState } from "react";
 import { Platform, Pressable, TextInput, View } from "react-native";
 import { BrandFill } from "./Brand";
+import { feel } from "./Hardware";
 import { Queue } from "./Queue";
 import { Glass, IconButton, Txt } from "./ui";
 import { c, font, type } from "./theme";
@@ -35,7 +36,10 @@ function Action({
       accessibilityLabel={label}
       accessibilityState={{ disabled }}
       disabled={disabled}
-      onPress={on}
+      onPress={() => {
+        feel();
+        on();
+      }}
       style={({ pressed }) => ({
         width: 44,
         height: 44,
@@ -77,6 +81,7 @@ export default function Composer({
   mic,
   attached,
   sending,
+  sendDisabled,
   send,
   stop,
 }: {
@@ -88,6 +93,7 @@ export default function Composer({
   mic?: React.ReactNode;
   attached?: boolean;
   sending: boolean;
+  sendDisabled?: boolean;
   send: () => void;
   stop: () => void;
 }) {
@@ -108,7 +114,7 @@ export default function Composer({
           style={{
             position: "absolute",
             opacity: 0,
-            width: width - tools - 28,
+            width: Math.max(40, width - tools - 28),
           }}
         >
           <Txt
@@ -190,7 +196,7 @@ export default function Composer({
             <Action
               icon={IconArrowUp}
               label={busy ? "Queue follow-up" : "Send"}
-              disabled={empty || sending}
+              disabled={empty || sending || sendDisabled}
               on={send}
             />
           )}

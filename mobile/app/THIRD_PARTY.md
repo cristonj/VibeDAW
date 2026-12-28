@@ -69,7 +69,7 @@ The MIT License text above applies to each of them, with its own copyright notic
 
 Desktop control and instrument drawings come from [Shared Icons](https://github.com/cristonj/shared-icons), copyright © 2026 Criston Jackson.
 
-Phone-specific QR, external link, logout and unlink icons come from Tabler Icons (https://github.com/tabler/tabler-icons).
+Phone-specific QR, external link, logout and unlink icons in `src/icons.tsx` use the outline paths from [Tabler Icons 3.61.0](https://github.com/tabler/tabler-icons/tree/v3.61.0).
 
 MIT License
 

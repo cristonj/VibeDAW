@@ -21,7 +21,7 @@ Start with the relevant row of the [repository map](../../../docs/development.md
 | Editing or Cue | Prefer shared operations in `src/edit`. Work on a draft and validate before committing. Check the editor and Cue entry points, undo and conflicting edits. The model's edit vocabulary lives in `src/producer/cue.md`. |
 | Audio | Keep allocations, blocking and I/O off the callback. Compare `performance::sound_fingerprints` on the same machine and profile for transparent changes. Use the [performance checks](../../../docs/development.md#performance-checks) to distinguish CPU work from dropouts. |
 | Saved project or history | Check [format gates](../../../docs/vibe-format.md), old project round trips, interrupted saves and `versions::laws`. Keep fixtures and training data separate from disposable build outputs. |
-| Phone or Connect | Follow the request through `mobile/app/src`, `mobile/core`, `shared/connect.rs` and `src/studio/link`. Run the app tests and TypeScript check in `mobile/app`, plus host and phone core tests when the wire format changes. |
+| Phone or Connect | Follow the request through `mobile/app/src`, `mobile/core`, `shared/connect.rs` and `src/studio/link`. For a pure model change, run `node --experimental-strip-types --test mobile/app/tests/lyrics.mjs` with the matching test file. This works before installing dependencies. With the lockfile installed, `npm --prefix mobile/app run verify` covers app tests, types and store copy. For protocol changes, run host and phone core tests. See [iOS checks](../../../docs/ios-release.md#check-it-on-windows). |
 | Portal or account | Use the root npm lockfile. Check `npm run test:sync`, the Python portal tests and the allowlisted output of `scripts/portal.py`. |
 
 ## Release work

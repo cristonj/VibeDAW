@@ -4,7 +4,6 @@ import {
   IOSOutputFormat,
   RecordingPresets,
   requestRecordingPermissionsAsync,
-  setAudioModeAsync,
   useAudioRecorder,
 } from "expo-audio";
 import { File } from "expo-file-system";
@@ -12,6 +11,8 @@ import { call } from "./connect";
 import { icons } from "./icons";
 import { speechProgress, type Song, type SongEdit } from "./state";
 import { Button, IconButton, Notice, Sheet, Txt, explain } from "./ui";
+import { usePause } from "./Playback";
+import { audioMode } from "./audio";
 import { c } from "./theme";
 
 type Input =
@@ -156,10 +157,7 @@ const pcm = {
   },
 };
 type Mode = "attach" | "dictate";
-const playback = () =>
-  setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true }).catch(
-    () => {},
-  );
+const playback = () => audioMode(false).catch(() => {});
 export function Microphone({
   disabled,
   attach,
@@ -170,7 +168,8 @@ export function Microphone({
   insert: (text: string) => void;
 }) {
   const recorder = useAudioRecorder(pcm),
-    speech = useSpeech();
+    speech = useSpeech(),
+    pause = usePause();
   const [open, set] = useState(false),
     [mode, choose] = useState<Mode>(),
     [seconds, tick] = useState(0),
@@ -226,10 +225,9 @@ export function Microphone({
       if (!(await requestRecordingPermissionsAsync()).granted)
         throw Error("Allow microphone access in Settings.");
       if (token !== run.current) return;
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
+      // The song's own words would end up in the message.
+      if (kind === "dictate") pause();
+      await audioMode(true);
       if (token !== run.current) return void playback();
       await recorder.prepareToRecordAsync();
       live.current = true;

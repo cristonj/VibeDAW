@@ -1,6 +1,11 @@
 // Adapted from T3 Code mobile ThreadDetailScreen.tsx and ThreadFeed.tsx.
-import { supports } from "./connect";
-import React, { useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -12,22 +17,21 @@ import {
   View,
 } from "react-native";
 import { usePlayback } from "./Playback";
-import { musicalPosition } from "./motion";
-import { IconPause, IconPlay } from "./icons";
-import { tabular } from "./theme";
+import { clock, musicalPosition } from "./motion";
+import { IconPause, IconPlay, icons } from "./icons";
+import { c, tabular } from "./theme";
 import { clockLabel } from "./spoken";
 import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as Haptics from "expo-haptics";
-import { call } from "./connect";
-import { openingText } from "./drafts";
+import { call, supports } from "./connect";
+import { appendSnippet, mergeThread, openingText } from "./drafts";
 import * as drafts from "./savedDrafts";
+import { feel } from "./Hardware";
 import Consent from "./Consent";
 import { Parts } from "./Parts";
 import { Microphone } from "./Voice";
 import Composer, { Floating } from "./Composer";
 import { Asks, Fade, Question, Reply, Worked, Working } from "./Feed";
-import { icons } from "./icons";
 import {
   Txt,
   IconButton,
@@ -37,13 +41,12 @@ import {
   s,
   type Screen,
 } from "./ui";
-import { c } from "./theme";
 import { poll, type Thread } from "./state";
 import { ProducerTools, type Choice } from "./ProducerTools";
 export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   const { id, thread, song } = route.params;
   const [choice, setChoice] = useState<Choice>();
-  const context = React.useMemo(
+  const context = useMemo(
     () => ({
       id,
       thread,
@@ -72,19 +75,36 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     // A mention nobody wrote around isn't worth keeping.
     drafts.write(id, thread, draft === route.params.draft ? "" : draft);
   }, [id, thread, draft, route.params.draft]);
+  useEffect(() => drafts.flush, []);
   const [away, mark] = useState(false),
+    awayRef = useRef(false),
+    dragging = useRef(false),
+    momentum = useRef(false),
     scroll = useRef<React.ComponentRef<typeof ScrollView>>(null),
     previous = useRef<Thread | undefined>(undefined);
+  const setAway = useCallback((next: boolean) => {
+    if (awayRef.current === next) return;
+    awayRef.current = next;
+    mark(next);
+  }, []);
+  const stickToEnd = useCallback(() => {
+    if (!awayRef.current && !dragging.current && !momentum.current)
+      scroll.current?.scrollToEnd({ animated: false });
+  }, []);
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (v) =>
-      setActive(v === "active"),
-    );
+    const sub = AppState.addEventListener("change", (v) => {
+      const foreground = v === "active";
+      setActive(foreground);
+      if (!foreground) drafts.flush();
+    });
     return () => sub.remove();
   }, []);
   useEffect(() => {
+    const show = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hide = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
     const subs = [
-      Keyboard.addListener("keyboardWillShow", () => keyboard(true)),
-      Keyboard.addListener("keyboardWillHide", () => keyboard(false)),
+      Keyboard.addListener(show, () => keyboard(true)),
+      Keyboard.addListener(hide, () => keyboard(false)),
     ];
     return () => subs.forEach((sub) => sub.remove());
   }, []);
@@ -101,20 +121,9 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
         });
         if (!alive) return;
         const next = result.thread;
-        if (previous.current?.busy && !next.busy)
-          void Haptics.notificationAsync(
-            Haptics.NotificationFeedbackType.Success,
-          ).catch(() => {});
+        if (previous.current?.busy && !next.busy) feel("success");
         previous.current = next;
-        set((old) => {
-          if (!old) return next;
-          const turns = next.turns.map((turn, i) =>
-            JSON.stringify(old.turns[i]) === JSON.stringify(turn)
-              ? old.turns[i]
-              : turn,
-          );
-          return { ...next, turns };
-        });
+        set((old) => mergeThread(old, next));
         offline("");
       } catch (e) {
         if (alive) offline(explain(e));
@@ -127,13 +136,17 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
       clearTimeout(timer);
     };
   }, [active, focused, thread, id, version]);
-  async function reply(text: string) {
+  const audioBlocked = !!audio && !!(state?.busy || state?.question);
+  async function reply(text: string, clearDraft = false) {
     if (sending || !text.trim()) return;
     wait(true);
     fail("");
     try {
       await call({ type: "producer.answer", id, thread, text: text.trim() });
-      type("");
+      if (clearDraft) {
+        type("");
+        drafts.write(id, thread, "");
+      }
       set((x) => x && { ...x, question: null });
     } catch (e) {
       fail(explain(e));
@@ -144,7 +157,9 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   }
   async function action(kind: "send" | "stop") {
     if (sending) return;
-    if (kind === "send" && state?.question) return reply(draft);
+    if (kind === "send" && audioBlocked) return;
+    if (kind === "send" && state?.question) return reply(draft, true);
+    if (kind === "send" && !draft.trim() && !audio) return;
     wait(true);
     fail("");
     try {
@@ -158,13 +173,10 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           choice: state?.busy ? undefined : choice,
           history: "share", // Older hosts need this explicit value.
         });
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(
-          () => {},
-        );
         type("");
         drafts.write(id, thread, "");
         attach(undefined);
-        mark(false);
+        setAway(false);
         scroll.current?.scrollToEnd();
         if (!thread) {
           if (navigation.isFocused())
@@ -193,16 +205,17 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   }
   useEffect(() => {
     // Keep the end of the thread above a composer that grew.
-    if (!away) scroll.current?.scrollToEnd({ animated: false });
-  }, [dock]);
+    stickToEnd();
+  }, [dock, stickToEnd]);
   const message = error || state?.error;
-  const playback = usePlayback();
-  const activeSong =
-    playback.song && playback.song.id === id ? playback.song : null;
-  const [barWidth, setBarWidth] = useState(1);
-  const pos = activeSong ? musicalPosition(activeSong, playback.time) : null;
-  const insertContext = (snippet: string) =>
-    type((t) => (t.trimEnd() ? t.trimEnd() + " " : "") + snippet + " ");
+  const insertContext = useCallback(
+    (snippet: string) => type((t) => appendSnippet(t, snippet)),
+    [],
+  );
+  const insertDictation = useCallback(
+    (text: string) => type((t) => appendSnippet(t, text, false)),
+    [],
+  );
   return (
     <KeyboardAvoidingView
       style={s.fill}
@@ -210,135 +223,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
       keyboardVerticalOffset={insets.top + 44}
     >
       <View style={s.fill}>
-        {activeSong && (
-          <View
-            style={{
-              marginHorizontal: 10,
-              marginTop: 4,
-              marginBottom: 4,
-              backgroundColor: c.card,
-              borderWidth: 1,
-              borderColor: c.border,
-              borderRadius: 12,
-              paddingHorizontal: 10,
-              paddingVertical: 8,
-              gap: 8,
-            }}
-          >
-            <View style={[s.row, { gap: 10 }]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  playback.playing ? "Pause song" : "Play song"
-                }
-                onPress={playback.toggle}
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 22,
-                  backgroundColor: playback.playing ? c.primary : c.subtle,
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-              >
-                {playback.playing || playback.pending ? (
-                  <IconPause size={18} color={c.onPrimary} />
-                ) : (
-                  <IconPlay size={18} color={c.foreground} />
-                )}
-              </Pressable>
-              <View style={{ flex: 1, gap: 4 }}>
-                <View style={[s.row, { justifyContent: "space-between" }]}>
-                  <Txt role="caption" weight="bold" style={tabular}>
-                    {pos
-                      ? `Bar ${pos.bar}.${pos.unit} · ${Math.floor(playback.time / 60)}:${String(Math.floor(playback.time % 60)).padStart(2, "0")} / ${Math.floor(activeSong.duration / 60)}:${String(Math.floor(activeSong.duration % 60)).padStart(2, "0")}`
-                      : activeSong.name}
-                  </Txt>
-                  <Txt role="micro" color={c.muted} style={tabular}>
-                    {`${Math.round(activeSong.bpm)} BPM · ${activeSong.key}`}
-                  </Txt>
-                </View>
-                <Pressable
-                  accessibilityRole="adjustable"
-                  accessibilityLabel="Playhead"
-                  accessibilityValue={{
-                    text:
-                      clockLabel(playback.time) +
-                      " of " +
-                      clockLabel(activeSong.duration),
-                  }}
-                  accessibilityActions={[
-                    { name: "increment" },
-                    { name: "decrement" },
-                  ]}
-                  onAccessibilityAction={(e) =>
-                    playback.seek(
-                      playback.time +
-                        (e.nativeEvent.actionName === "increment" ? 5 : -5),
-                    )
-                  }
-                  onLayout={(e) =>
-                    setBarWidth(Math.max(1, e.nativeEvent.layout.width))
-                  }
-                  onPress={(e) => {
-                    const ratio = Math.max(
-                      0,
-                      Math.min(1, e.nativeEvent.locationX / barWidth),
-                    );
-                    playback.seek(ratio * activeSong.duration);
-                  }}
-                  style={{
-                    // A full-size target that reaches into the space around it.
-                    height: 44,
-                    marginTop: -12,
-                    marginBottom: -10,
-                    justifyContent: "center",
-                  }}
-                >
-                  <View
-                    style={{
-                      height: 5,
-                      borderRadius: 3,
-                      backgroundColor: c.subtle,
-                      overflow: "hidden",
-                    }}
-                  >
-                    <View
-                      style={{
-                        height: 5,
-                        width: `${Math.max(0, Math.min(1, playback.time / Math.max(0.01, activeSong.duration))) * 100}%`,
-                        backgroundColor: c.primary,
-                      }}
-                    />
-                  </View>
-                </Pressable>
-              </View>
-            </View>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 6 }}
-            >
-              {pos && (
-                <Chip
-                  bold
-                  label={`Mention bar ${pos.bar}`}
-                  text={`+ Bar ${pos.bar}`}
-                  on={() => insertContext(`at bar ${pos.bar}`)}
-                />
-              )}
-              {activeSong.tracks.slice(0, 8).map((track, ti) => (
-                <Chip
-                  key={ti}
-                  label={"Mention " + track.name}
-                  text={`@${track.name}`}
-                  on={() => insertContext(`@${track.name} (track ID ${ti})`)}
-                  hold={() => context.jump(ti)}
-                />
-              ))}
-            </ScrollView>
-          </View>
-        )}
+        <ThreadPlayback id={id} insert={insertContext} jump={context.jump} />
         <ScrollView
           ref={scroll}
           style={s.fill}
@@ -353,17 +238,29 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           }}
           scrollIndicatorInsets={{ bottom: dock }}
           scrollEventThrottle={64}
+          onLayout={stickToEnd}
+          onScrollBeginDrag={() => {
+            dragging.current = true;
+            momentum.current = false;
+          }}
+          onScrollEndDrag={() => {
+            dragging.current = false;
+          }}
+          onMomentumScrollBegin={() => {
+            momentum.current = true;
+          }}
+          onMomentumScrollEnd={() => {
+            momentum.current = false;
+          }}
           onScroll={({ nativeEvent: e }) =>
-            mark(
+            setAway(
               e.contentSize.height -
                 e.layoutMeasurement.height -
                 e.contentOffset.y >
                 90,
             )
           }
-          onContentSizeChange={() => {
-            if (!away) scroll.current?.scrollToEnd({ animated: false });
-          }}
+          onContentSizeChange={stickToEnd}
         >
           {!thread && (
             <View style={{ flex: 1, justifyContent: "center" }}>
@@ -395,6 +292,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
           {!!state?.question && (
             <Asks
               question={state.question}
+              disabled={sending}
               answer={(text) => void reply(text)}
             />
           )}
@@ -431,7 +329,12 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
                 : undefined
             }
             away={away}
-            scroll={() => scroll.current?.scrollToEnd()}
+            scroll={() => {
+              setAway(false);
+              dragging.current = false;
+              momentum.current = false;
+              scroll.current?.scrollToEnd({ animated: true });
+            }}
           />
           {!!message && (
             <View style={{ marginBottom: 8 }}>
@@ -457,13 +360,18 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
               choice={choice}
               setChoice={setChoice}
               busy={!!state?.busy || sending}
-              insert={(v) =>
-                type((t) => (t.trimEnd() ? t.trimEnd() + " " : "") + v + " ")
-              }
+              insert={insertContext}
             />
             {audio && (
               <View style={s.row}>
-                <Txt style={s.fill}>Recording.wav · attached</Txt>
+                <Txt
+                  style={s.fill}
+                  color={audioBlocked ? c.warning : c.foreground}
+                >
+                  {audioBlocked
+                    ? "Recording.wav · remove to queue or answer"
+                    : "Recording.wav · attached"}
+                </Txt>
                 <IconButton
                   icon={icons.X}
                   label="Remove recording"
@@ -483,9 +391,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
                   <Microphone
                     disabled={sending}
                     attach={attach}
-                    insert={(text) =>
-                      type((t) => [t.trimEnd(), text].filter(Boolean).join(" "))
-                    }
+                    insert={insertDictation}
                   />
                 )
               }
@@ -493,9 +399,8 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
               change={type}
               busy={!!state?.busy}
               asked={!!state?.question}
-              sending={
-                sending || (!!audio && !!(state?.busy || state?.question))
-              }
+              sending={sending}
+              sendDisabled={audioBlocked}
               send={() => action("send")}
               stop={() => action("stop")}
             />
@@ -505,6 +410,155 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     </KeyboardAvoidingView>
   );
 }
+
+/** Isolated playback bar so playhead ticks do not re-render the thread feed or composer. */
+const ThreadPlayback = React.memo(function ThreadPlayback({
+  id,
+  insert,
+  jump,
+}: {
+  id: string;
+  insert: (snippet: string) => void;
+  jump: (track: number) => void;
+}) {
+  const playback = usePlayback();
+  const [barWidth, setBarWidth] = useState(1);
+  const activeSong =
+    playback.song && playback.song.id === id ? playback.song : null;
+  if (!activeSong) return null;
+  const pos = musicalPosition(activeSong, playback.time);
+  return (
+    <View
+      style={{
+        marginHorizontal: 10,
+        marginTop: 4,
+        marginBottom: 4,
+        backgroundColor: c.card,
+        borderWidth: 1,
+        borderColor: c.border,
+        borderRadius: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 8,
+        gap: 8,
+      }}
+    >
+      <View style={[s.row, { gap: 10 }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={
+            playback.pending
+              ? "Cancel playback"
+              : playback.playing
+                ? "Pause song"
+                : "Play song"
+          }
+          onPress={playback.toggle}
+          style={{
+            width: 44,
+            height: 44,
+            borderRadius: 22,
+            backgroundColor: playback.playing ? c.primary : c.subtle,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          {playback.playing || playback.pending ? (
+            <IconPause size={18} color={c.onPrimary} />
+          ) : (
+            <IconPlay size={18} color={c.foreground} />
+          )}
+        </Pressable>
+        <View style={{ flex: 1, gap: 4 }}>
+          <View style={[s.row, { justifyContent: "space-between" }]}>
+            <Txt role="caption" weight="bold" style={tabular}>
+              {`Bar ${pos.bar}.${pos.unit} · ${clock(playback.time)} / ${clock(activeSong.duration)}`}
+            </Txt>
+            <Txt role="micro" color={c.muted} style={tabular}>
+              {`${Math.round(activeSong.bpm)} BPM · ${activeSong.key}`}
+            </Txt>
+          </View>
+          <Pressable
+            accessibilityRole="adjustable"
+            accessibilityLabel="Playhead"
+            accessibilityValue={{
+              text:
+                clockLabel(playback.time) +
+                " of " +
+                clockLabel(activeSong.duration),
+            }}
+            accessibilityActions={[
+              { name: "increment" },
+              { name: "decrement" },
+            ]}
+            onAccessibilityAction={(e) =>
+              playback.seek(
+                playback.time +
+                  (e.nativeEvent.actionName === "increment" ? 5 : -5),
+              )
+            }
+            onLayout={(e) =>
+              setBarWidth(Math.max(1, e.nativeEvent.layout.width))
+            }
+            onPress={(e) => {
+              const ratio = Math.max(
+                0,
+                Math.min(1, e.nativeEvent.locationX / barWidth),
+              );
+              playback.seek(ratio * activeSong.duration);
+            }}
+            style={{
+              // A full-size target that reaches into the space around it.
+              height: 44,
+              marginTop: -12,
+              marginBottom: -10,
+              justifyContent: "center",
+            }}
+          >
+            <View
+              style={{
+                height: 5,
+                borderRadius: 3,
+                backgroundColor: c.subtle,
+                overflow: "hidden",
+              }}
+            >
+              <View
+                style={{
+                  height: 5,
+                  width: `${Math.max(0, Math.min(1, playback.time / Math.max(0.01, activeSong.duration))) * 100}%`,
+                  backgroundColor: c.primary,
+                }}
+              />
+            </View>
+          </Pressable>
+        </View>
+      </View>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 6 }}
+      >
+        {pos && (
+          <Chip
+            bold
+            label={`Mention bar ${pos.bar}`}
+            text={`+ Bar ${pos.bar}`}
+            on={() => insert(`at bar ${pos.bar}`)}
+          />
+        )}
+        {activeSong.tracks.slice(0, 8).map((track, ti) => (
+          <Chip
+            key={ti}
+            label={"Mention " + track.name}
+            text={`@${track.name}`}
+            on={() => insert(`@${track.name} (track ID ${ti})`)}
+            hold={() => jump(ti)}
+          />
+        ))}
+      </ScrollView>
+    </View>
+  );
+});
 
 function Chip({
   label,

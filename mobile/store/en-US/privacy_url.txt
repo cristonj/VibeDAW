@@ -1,1 +1,1 @@
-https://github.com/cristonj/Vibe-DAW/blob/main/docs/guide.md#privacy-and-provider-terms
+https://github.com/cristonj/VibeDAW/blob/main/docs/guide.md#privacy-and-provider-terms

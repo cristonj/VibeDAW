@@ -50,7 +50,7 @@ import {
   type MixPatch,
   type Pending,
 } from "./mixQueue";
-import { musicalPosition } from "./motion";
+import { clock, musicalPosition } from "./motion";
 import { createSignal, Monitor } from "./Signal";
 import { headerMark } from "./Brand";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -68,9 +68,6 @@ import {
 import Lyrics from "./Lyrics";
 import Midi from "./Midi";
 const transport = { width: 35, minHeight: 36, paddingHorizontal: 0 };
-function clock(n: number) {
-  return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
-}
 const tabIcons = {
   Arrange: icons.PanelLeft,
   Mixer: icons.SlidersHorizontal,
@@ -306,7 +303,7 @@ function Studio({
           tone={playing ? c.primary : undefined}
           style={{ width: 40, minHeight: 40, paddingHorizontal: 0 }}
           on={toggle}
-          disabled={!playable || !verified}
+          disabled={!playing && !pending && (!playable || !verified)}
         >
           {pending ? (
             <ActivityIndicator color={c.onPrimary} />
@@ -477,7 +474,7 @@ function Studio({
             ]}
           >
             {Platform.OS === "ios" && verified && (
-              <Takes {...{ song, time, playing, toggle, save }} busy={lock} />
+              <Takes {...{ song, save }} busy={lock} />
             )}
             {!recording &&
               (

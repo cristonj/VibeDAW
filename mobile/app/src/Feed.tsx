@@ -1,7 +1,7 @@
 // Message rendering. Adapted from T3 Code mobile ThreadFeed.tsx, thread-work-log.tsx,
 // work-log-layout.tsx, CollapsibleUserMessageBody.tsx, PendingApprovalCard.tsx and
 // native/CodeBlockFrame.tsx. See THIRD_PARTY.md.
-import React, { memo, useEffect, useRef, useState } from "react";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
   Platform,
@@ -10,10 +10,11 @@ import {
   Text,
   View,
 } from "react-native";
-import * as Clipboard from "expo-clipboard";
-import * as Haptics from "expo-haptics";
+import { useCopy } from "./useCopy";
 import Markdown, { type RenderRules } from "react-native-markdown-display";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { feel } from "./Hardware";
+import { mentionChunks } from "./drafts";
 import { Button, IconButton, Txt } from "./ui";
 import { c, font, tabular, type } from "./theme";
 import Shimmer, { useReducedMotion } from "./Shimmer";
@@ -28,28 +29,15 @@ import {
 } from "./icons";
 
 function Copy({ text, label }: { text: string; label: string }) {
-  const [done, set] = useState(false);
-  useEffect(() => {
-    if (!done) return;
-    const timer = setTimeout(() => set(false), 1500);
-    return () => clearTimeout(timer);
-  }, [done]);
+  const { copied, copy } = useCopy();
   return (
     <IconButton
-      icon={done ? IconCheck : IconCopy}
-      label={done ? "Copied" : label}
+      icon={copied ? IconCheck : IconCopy}
+      label={copied ? "Copied" : label}
       size={28}
       glyph={18}
       color={c.muted}
-      on={() =>
-        Clipboard.setStringAsync(text).then(
-          () => {
-            set(true);
-            void Haptics.selectionAsync().catch(() => {});
-          },
-          () => {},
-        )
-      }
+      on={() => void copy(label, text)}
     />
   );
 }
@@ -166,50 +154,33 @@ export const Reply = memo(function Reply({
   text: string;
   live?: boolean;
 }) {
-  const tracks = parts?.filter((p) => p.kind === "track") ?? [];
   const content = parts?.some((p) => p.kind === "chart")
     ? text.replace(/`{3}vibe-chart[^]*?`{3}/g, "").trim()
     : text;
-  const render: RenderRules = {
-    ...rules,
-    text: (node, _children, _parent, style, inherited) => {
-      if (!tracks.length || !jump)
-        return (
-          <Text key={node.key} style={[inherited, style.text]}>
-            {node.content}
-          </Text>
-        );
-      const chunks: React.ReactNode[] = [];
-      let start = 0;
-      for (const match of node.content.matchAll(/@/g)) {
-        const i = match.index!;
-        if (i < start) continue;
-        const track = tracks.find(
-          (t) =>
-            node.content.slice(i + 1, i + 1 + t.name.length).toLowerCase() ===
-            t.name.toLowerCase(),
-        );
-        if (!track) continue;
-        chunks.push(
-          node.content.slice(start, i),
-          <Text
-            key={i}
-            style={{ color: track.color, fontFamily: font.bold }}
-            onPress={() => jump(track.track)}
-          >
-            @{track.name}
-          </Text>,
-        );
-        start = i + 1 + track.name.length;
-      }
-      return (
+  const render = useMemo<RenderRules>(() => {
+    const tracks = parts?.filter((p) => p.kind === "track") ?? [];
+    if (!tracks.length || !jump) return rules;
+    return {
+      ...rules,
+      text: (node, _children, _parent, style, inherited) => (
         <Text key={node.key} style={[inherited, style.text]}>
-          {chunks}
-          {node.content.slice(start)}
+          {mentionChunks(node.content, tracks).map((chunk, i) =>
+            chunk.kind === "text" ? (
+              chunk.text
+            ) : (
+              <Text
+                key={i}
+                style={{ color: chunk.track.color, fontFamily: font.bold }}
+                onPress={() => jump(chunk.track.track)}
+              >
+                @{chunk.track.name}
+              </Text>
+            ),
+          )}
         </Text>
-      );
-    },
-  };
+      ),
+    };
+  }, [parts, jump]);
   return (
     <View style={{ paddingHorizontal: 4 }}>
       <Markdown style={styles} rules={render}>
@@ -295,7 +266,7 @@ export const Question = memo(function Question({
             accessibilityState={{ expanded: open }}
             onPress={() => toggle(!open)}
             style={{
-              minHeight: 40,
+              minHeight: 44,
               justifyContent: "center",
               alignItems: "flex-end",
             }}
@@ -410,7 +381,7 @@ export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
         accessibilityState={{ expanded: open }}
         disabled={!count}
         onPress={() => {
-          void Haptics.selectionAsync().catch(() => {});
+          feel("pick");
           toggle(!open);
         }}
         style={({ pressed }) => [fold, pressed && { opacity: 0.7 }]}
@@ -462,9 +433,11 @@ export const Worked = memo(function Worked({ turn }: { turn: Turn }) {
 /** Cue stopped to ask. Tap an answer, or type another one below. */
 export function Asks({
   question,
+  disabled,
   answer,
 }: {
   question: NonNullable<Thread["question"]>;
+  disabled?: boolean;
   answer: (text: string) => void;
 }) {
   return (
@@ -481,7 +454,13 @@ export function Asks({
     >
       <Txt weight="medium">{question.question}</Txt>
       {question.options.map((option) => (
-        <Button key={option} full label={option} on={() => answer(option)} />
+        <Button
+          key={option}
+          full
+          disabled={disabled}
+          label={option}
+          on={() => answer(option)}
+        />
       ))}
     </View>
   );
@@ -538,13 +517,23 @@ function Plan({ steps }: { steps: NonNullable<Thread["plan"]> }) {
 }
 const center = { alignItems: "center", justifyContent: "center" } as const;
 
-export function Working({ state }: { state: Thread }) {
-  const [expanded, toggle] = useState(false);
-  const [now, tick] = useState(Date.now());
+function Elapsed({ since }: { since?: number | null }) {
+  const [now, tick] = useState(Date.now);
   useEffect(() => {
+    if (!since) return;
+    tick(Date.now());
     const timer = setInterval(() => tick(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [since]);
+  return (
+    <Txt role="footnote" color={c.muted} style={tabular}>
+      {since ? "Working for " + span((now - since) / 1000) : "Working"}
+    </Txt>
+  );
+}
+
+export const Working = memo(function Working({ state }: { state: Thread }) {
+  const [expanded, toggle] = useState(false);
   const steps = state.live?.steps ?? [],
     text = state.live?.text;
   const done = text ? steps : steps.slice(0, -1),
@@ -559,11 +548,7 @@ export function Working({ state }: { state: Thread }) {
           accessibilityRole="button"
           accessibilityState={{ expanded }}
         >
-          <Txt role="footnote" color={c.muted} style={tabular}>
-            {state.startedAt
-              ? "Working for " + span((now - state.startedAt) / 1000)
-              : "Working"}
-          </Txt>
+          <Elapsed since={state.startedAt} />
           {!!done.length && (
             <Txt role="caption" color={c.muted}>
               {done.length} {done.length === 1 ? "step" : "steps"}{" "}
@@ -587,4 +572,4 @@ export function Working({ state }: { state: Thread }) {
       {!!text && <Reply live text={text} />}
     </View>
   );
-}
+});

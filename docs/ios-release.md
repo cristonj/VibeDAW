@@ -14,9 +14,11 @@ The app is in `mobile/app`. Its Rust networking library is in `mobile/core`. Rel
 [Orchard](../mobile/core/README.md) builds and runs the app without a Mac.
 
 ```powershell
-cd mobile/core; cargo test; .\build-ios.ps1; cd ../..
-cd mobile/app; npm ci; npx tsc --noEmit; npm test; cd ../..
-orchard build --project mobile/app --build-profile production --plan-only
+cargo test --locked --manifest-path mobile/core/Cargo.toml
+.\mobile\core\build-ios.ps1
+npm.cmd --prefix mobile/app ci --ignore-scripts --no-audit --no-fund
+npm.cmd --prefix mobile/app run verify
+orchard build --project mobile/app --build-profile production --plan-only --sign adhoc
 ```
 
 `--plan-only` prints the plan without building. To build an ad hoc signed test archive, replace it with `--execute --out <folder>`. Run `orchard sim --help` for simulator options. Before release, also test pairing, the camera, audio and local network access on a real iPhone.
@@ -33,7 +35,7 @@ orchard build --project mobile/app --build-profile production --plan-only
 2. In GitHub, open **Actions → iOS app → Run workflow**.
 3. Leave **submit** off to build only. Turn it on to upload the finished build to App Store Connect. Submission requires `main`.
 
-The workflow tests the Rust core, checks the TypeScript, then builds on an EAS Mac. It needs the `EXPO_TOKEN` repository secret. Signing credentials and the App Store Connect API key are stored in EAS.
+The workflow tests the Rust core and app, checks the TypeScript and store metadata, then builds on an EAS Mac. It needs the `EXPO_TOKEN` repository secret. Signing credentials and the App Store Connect API key are stored in EAS.
 
 The Rust library is not in Git. On the EAS Mac, the `eas-build-pre-install` script in `mobile/app/package.json` runs `mobile/core/build-ios.sh`. It must install rustup and the `aarch64-apple-ios` target if they are missing, build against the `xcrun` iPhone SDK and leave `libvibe_connect_core.a` in `mobile/app/modules/vibe-connect/ios/lib/`. If linking fails, check that step of the EAS log first.
 
@@ -66,13 +68,10 @@ Proposed answer: **Data Not Collected**. The owner must confirm it against the s
 
 **The owner must confirm this before submitting.** The encryption comes from the bundled Rust library, not from iOS. [Apple's documentation table](https://developer.apple.com/help/app-store-connect/reference/app-information/export-compliance-documentation-for-encryption/) treats a standard algorithm outside Apple's operating system separately and asks for a French encryption declaration if the app is sold in France. Check whether you need the declaration, or leave France out of availability. Also check whether US rules require a self-classification report or a notice for public source code. If the exemption does not apply, change the setting to `true` and follow App Store Connect's questions. This page is not legal advice.
 
-## Renew the distribution certificate
+## Check signing before an upload
 
-The shared Apple distribution certificate expires on **December 29, 2026**. Renew it before then:
+Open **Credentials → iOS** for `org.vibedaw.app` in EAS. Match its selected distribution certificate and provisioning profile with an active pair in App Store Connect. Check both expiration dates before building. Several valid profiles can coexist.
 
-1. In `mobile/app`, run `npx eas-cli@24.10.0 credentials --platform ios` and choose the production profile.
-2. Create a new distribution certificate and a new App Store provisioning profile.
-3. Update every other app that shares the certificate. Revoke the old one only after they have moved.
-4. Run the workflow with **submit** off to confirm signing works.
+On December 28, 2026, the active Vibe App Store profiles included one expiring December 29, 2026 and one expiring November 10, 2027. Confirm the selected pair covers the upload date. EAS manages the build number separately.
 
-Expiry stops new uploads. It does not remove the released app from the App Store.
+If renewal is needed, manage credentials from `mobile/app` with `npx eas-cli@24.10.0 credentials --platform ios`. Check every app using a shared certificate before retiring it. Run the workflow with **submit** off to confirm production signing.

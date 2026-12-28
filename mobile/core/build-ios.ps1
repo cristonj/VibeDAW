@@ -7,7 +7,7 @@ try {
         $env:AR_aarch64_apple_ios = xcrun --find ar
     } else {
         New-Item -ItemType Directory -Force target | Out-Null
-        rustc ios-rustc.rs -o target/ios-rustc.exe
+        rustc --edition 2024 ios-rustc.rs -o target/ios-rustc.exe
         if ($LASTEXITCODE) { throw "Wrapper build failed" }
         $env:RUSTC_WRAPPER = "$PSScriptRoot/target/ios-rustc.exe"
         $llvm = "Z:/Orchard/toolchains/llvm-23.1.4/bin"
@@ -18,7 +18,7 @@ try {
     $env:SDKROOT = $sdk
     $env:IPHONEOS_DEPLOYMENT_TARGET = "16.0"
     $env:CFLAGS_aarch64_apple_ios = "--target=arm64-apple-ios16.0 -isysroot $sdk"
-    cargo build --release --target aarch64-apple-ios --target-dir target
+    cargo build --release --locked --target aarch64-apple-ios --target-dir target
     if ($LASTEXITCODE) { throw "Build failed" }
     $out = "../app/modules/vibe-connect/ios/lib"
     New-Item -ItemType Directory -Force $out | Out-Null

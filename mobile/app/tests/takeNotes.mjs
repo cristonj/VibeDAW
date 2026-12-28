@@ -6,6 +6,7 @@ import {
   openTracks,
   placeFinder,
   readTake,
+  sharedMode,
   takeBeat,
   takeName,
   takePlace,
@@ -84,4 +85,13 @@ test("a take goes to its beat, earlier by the delay, on a track with room", () =
     { kind: "audio", clips: [] },
   ];
   assert.deepEqual(openTracks({ ...song, tracks }, 9, 3), [0, 3]);
+});
+test("starting the song never stops a recording", () => {
+  const mode = sharedMode((set) => set);
+  assert.equal(mode().allowsRecording, false);
+  assert.equal(mode().shouldPlayInBackground, true);
+  assert.equal(mode(true).allowsRecording, true);
+  assert.equal(mode().allowsRecording, true);
+  assert.equal(mode(false).allowsRecording, false);
+  assert.equal(mode().allowsRecording, false);
 });

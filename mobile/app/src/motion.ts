@@ -2,6 +2,10 @@ import type { Song } from "./state";
 // Same clock integral, bar coordinates and easing as model/tempo.rs,
 // model/meter.rs and skin/wordmark.rs.
 export type Clock = Pick<Song, "tempo" | "meters" | "meter" | "bpm">;
+export function clock(n: number) {
+  return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
+}
+
 function segment(song: Clock, unit: "second" | "beat", at: number) {
   const points = song.tempo;
   const i = points?.findLastIndex((t) => t[unit] <= at) ?? -1;
