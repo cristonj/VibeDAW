@@ -179,12 +179,13 @@ impl Studio {
             } else {
                 0
             };
-            let update = matches!(
-                self.updates.app(),
-                crate::updates::AppUpdate::Available(_)
-                    | crate::updates::AppUpdate::Downloading(..)
-                    | crate::updates::AppUpdate::Ready(_)
-            );
+            let update = self.updates.running()
+                || matches!(
+                    self.updates.app(),
+                    crate::updates::AppUpdate::Available(_)
+                        | crate::updates::AppUpdate::Downloading(..)
+                        | crate::updates::AppUpdate::Ready(_)
+                );
             let plugged = self.plugged.title().map(|n| {
                 if n.chars().count() > 22 {
                     n.chars().take(21).chain(['…']).collect()

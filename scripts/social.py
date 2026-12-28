@@ -41,7 +41,7 @@ if __name__ == "__main__":
         (folder / "site/social.html").write_text(
             '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css">'
             f'<link rel="stylesheet" href="brand/wordmark.css"><style>{STYLE}</style>{brand.hero(brand.SITE)}'
-            '<div class="app"><img src="studio.webp"></div><h1>The open-source agentic DAW</h1>', encoding="utf-8")
+            '<div class="app"><img src="studio.webp"></div><h1>Open-source music studio with Cue</h1>', encoding="utf-8")
         server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=folder / "site"))
         Thread(target=server.serve_forever, daemon=True).start()
         shot = folder / "social.png"

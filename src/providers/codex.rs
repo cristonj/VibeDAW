@@ -116,6 +116,7 @@ pub(super) fn connect(rpc: &mut Rpc, interactive: bool) -> Result<Connected> {
     let rows = codex_models(rpc)?;
     let model = default_model(&rows)?;
     Ok(Connected {
+        setup: Default::default(),
         model: model.into(),
         models: rows
             .iter()

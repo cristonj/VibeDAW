@@ -319,15 +319,15 @@ kbd {
 .export {--x:383;--y:152;--w:514;--h:464}
 @media(max-width:760px) {
   .live-all {--x:880;--y:96;--w:400;--h:282}
-  .suggest {--x:180;--w:448}
-  .swarm {--y:140;--w:420;--h:620}
+  .suggest {--x:180;--w:560}
+  .swarm {--y:140;--w:373;--h:542}
   .clip-both {--x:356;--y:430;--w:512;--h:306}
-  .compare {--w:414}
+  .compare {--w:373}
   .restore {--y:471;--w:420;--h:254}
   .take {--w:440}
   .notation {--x:352;--y:264;--w:402;--h:216}
   .words {--w:440}
-  .roll {--y:424;--w:470;--h:312}
+  .roll {--y:424;--w:458;--h:312}
   .drums {--w:500}
   .audio {--y:366;--w:446;--h:300}
   .sampler {--y:266;--w:400;--h:318}

@@ -43,11 +43,15 @@ On Windows remove Vibe from **Settings → Apps → Installed apps**. On macOS m
 
 ### Updates
 
-**Upgrading from an earlier version?** Save your work, quit Vibe and install the [download for your platform](https://github.com/cristonj/VibeDAW/releases/tag/v0.13.0). Vibe 0.12.1 and earlier can’t update themselves, because the repository was renamed. They show **Unexpected download location**. Install 0.13.0 or newer by hand once and later updates work inside Vibe again.
+**Already on 0.13.0?** Open **Settings → Updates & about → Check now** to get the next release. The **Update all** button described below is available starting in 0.13.1.
 
-Vibe checks GitHub for a new release when it starts. When one is out, an **Update to** button with its number appears in the footer. Click it to download the update, then **Restart to update**. Vibe checks the download against the release's published SHA-256 checksums, saves your work, installs the new version and reopens. A Debian package install copies the package to your Downloads folder and opens it in your software installer instead. Restart Vibe when it has finished.
+**Upgrading from 0.12.1 or earlier?** Save your work, quit Vibe and install the [download for your platform](https://github.com/cristonj/VibeDAW/releases/tag/v0.13.0). Vibe 0.12.1 and earlier can’t update themselves, because the repository was renamed. They show **Unexpected download location**. Install the latest release by hand once and later updates work inside Vibe again.
 
-**Settings → Updates & about** shows the same controls. Codex, Antigravity and Claude Code update from **Settings → Providers**. Each card shows the installed version and its **Update** button runs the client's own updater, or npm if you installed it that way. If Vibe only found a copy of Antigravity that belongs to another app, updating gives you your own copy and leaves the other one alone. Turn off **Check for Vibe updates at launch** to check only when you press **Check now**. Update checks contact only GitHub and the npm registry and send nothing about you or your songs.
+Choose **Update all** in **Settings → Updates & about** or **Settings → Providers**. The same button appears in the footer when a new Vibe release is available. One click checks for Vibe, runs the supported client updates in sequence and downloads any newer Vibe release. You can keep working while it runs. **Updates & about** shows progress and the result for each client. A failed update won’t stop the rest. Finish any busy requests and run **Update all** again for skipped clients.
+
+Vibe includes installed Codex, Antigravity and Claude Code clients and the additional clients you’ve configured in Cue. It uses recognized package installations or the provider’s own updater. This can update a shared client used by other apps too. If Antigravity belongs to another app, Vibe makes a separate copy first. Local model servers, custom executable paths and installations without a supported updater stay under their original installer’s control. Update those separately. The button does not install missing providers, download models or sign you in.
+
+Vibe verifies the app download against the release’s published SHA-256 checksums. Choose **Restart to update** when ready. Vibe uses its normal save and close flow and reopens after installation. On Debian, finish in your system installer and reopen Vibe. **Check for Vibe updates at launch** only checks for a release. It does not run installers. Update checks and downloads use GitHub, package registries and the providers’ own services. No song or prompt is needed.
 
 ## First session
 
@@ -91,12 +95,12 @@ Open the **gear** in the top bar, **File → Settings** or **Ctrl+,** to set up 
 - **Audio & MIDI** picks the device Vibe plays through and records from, tests the sound, lists connected keyboards and sets the control sounds.
 - **Editing** has the grid, new-note defaults and Tab suggestions. **Shortcuts** lists every key. You can change all but the standard ones, such as copy, paste, arrows and Esc. Tooltips and menus show the keys you chose.
 - **Cue** sets what it may hear and look up, and **How you like to work** is sent with every message, such as your genre or how much to explain. **What Cue remembers** lists its notes, with **Forget** beside each one.
-- **Providers** and **Usage** show your plans. See [Plans, limits and usage](#plans-limits-and-usage).
+- **Providers** connects accounts and local servers. **Usage** shows activity by provider, model and day. See [Plans, limits and usage](#plans-limits-and-usage).
 - **Files & sharing** shows what Vibe keeps on this computer and clears it.
 
 **Reset layout** under **General** restores the default view. **Restore defaults** under **Updates & about** resets everything except projects, accounts and what you wrote to Cue.
 
-![Settings with the plan limits of three providers](../site/settings.webp)
+![Provider settings with Update all, Add provider and account limits](../site/settings.webp)
 
 ### Record a take
 
@@ -139,7 +143,7 @@ Select a clip to open its editor. **Listen** (Shift+Space) plays the selected cl
 - **Groove** captures timing and dynamics from the active MIDI clip or detected attacks from an audio clip. Choose a grid, name the pattern and extract it. Reusing a name replaces that groove. Choose a saved groove and adjust strength, or remove it from the song.
 - Scale, ramp or compress velocity. Set fixed lengths, scale durations or choose legato or staccato. Transpose by semitones, octaves or scale degrees. Key shading and snap follow the key at each position. Strum, arpeggiate, chop, glue, reverse and invert are also available.
 
-The **Chords** row below the piano roll names chords in the active clip as you edit. Repeated strums share one label. **G5** means a G power chord and **C/E** means C major with E in the bass. Hover over a short segment to read a name that won’t fit.
+The **Chords** row below the piano roll names chords in the active clip as you edit. Repeated strums share one label. A chord can change when a note ends, even before you play another note. **G5** means a G power chord and **C/E** means C major with E in the bass. Hover over a short segment to read a name that won’t fit.
 
 **Show lane** opens velocity, pitch bend, modulation, expression, sustain, pressure or a numbered CC. Drag the divider to resize it. Draw freely, draw a line, paint grid steps, move a point or erase a range. Erasing velocity sets it to zero. A point holds its value unless Glide connects it to the next point. Right-click a point to type a value or change its glide. Bend uses semitones. The other lanes use 0 to 1.
 
@@ -171,7 +175,7 @@ Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in t
 
 Choose a one- or two-bar count-in and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
-![Piano roll with a broken F minor chord and a short answering phrase](../site/piano.webp)
+![MIDI notes and the velocity lane in the Last Light piano roll](../site/piano.webp)
 
 ![Step grid with a three-clap fill at the end of bar eight](../site/drums.webp)
 
@@ -408,21 +412,50 @@ A MusicXML file has the chosen parts and bars with the displayed rhythm grid, ke
 
 Cue is the new name for Producer. Your existing conversations and keyboard shortcuts still work.
 
-Open the model menu at the bottom of the prompt. It lists the models of every provider you are signed in to. Choose **Sign in** next to a provider to add it. All of them work at the same time: give one thread Codex, another Gemini and a third Claude, in the same song or in different ones. Open **Settings → Providers** to manage them.
+Open the model menu at the bottom of the prompt. It lists the models of every provider you are signed in to. Choose **Add provider** to see available agents and local servers. Codex, Antigravity and Claude Code have sign-in controls in **Settings → Providers**. Each thread can use a different model, even within the same song. Open **Settings → Providers** to manage them.
 
 | Provider | Install | Sign in | Plan details |
 | --- | --- | --- | --- |
 | **OpenAI** | [Codex CLI](https://developers.openai.com/codex/cli/) | **OpenAI · Codex → Sign in** | [Codex with ChatGPT plans](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) |
 | **Google** | [Antigravity CLI](https://antigravity.google/docs/cli/) | **Google · Antigravity → Sign in** | [Antigravity plans](https://antigravity.google/docs/plans/) |
 | **Claude** | [Claude Code](https://code.claude.com/docs/en/overview) | **Anthropic · Claude Code → Sign in** | Listening disabled |
+| **OpenCode** | [OpenCode 2](https://opencode.ai/docs/) | Use `/connect` in OpenCode, then **Connect** in Vibe | Depends on the selected provider |
+| **xAI** | [Grok Build](https://github.com/xai-org/grok-build) | Run `grok login`, then **Connect** in Vibe | Managed in Grok |
+| **Meta** | [Muse Code](https://dev.meta.ai/docs/muse-code) | Run `muse login`, then **Connect** in Vibe | Managed in Muse Code |
 
-Vibe looks for the native executable on PATH, in the folders each client installs to and in npm's official packages. If you have no Antigravity of your own, it uses the copy installed by T3 Code. To use another location, set `VIBE_CODEX`, `VIBE_AGY` or `VIBE_CLAUDE` to an absolute path before launching Vibe.
+Vibe looks for the native executable on PATH, in the folders each client installs to and in npm's official packages. If you have no Antigravity of your own, it uses the copy installed by T3 Code. To use another location, set `VIBE_CODEX`, `VIBE_AGY`, `VIBE_CLAUDE`, `VIBE_OPENCODE`, `VIBE_GROK` or `VIBE_MUSE` to an absolute path before launching Vibe.
+
+### OpenCode, Grok and Muse
+
+After signing in through the client, open **Settings → Providers → Add provider**, find the client and choose **Set up → Connect**. Use **Refresh models** after changing accounts or connecting another service. The switch disconnects the client from Vibe. Sign out through the client itself. Use [Update all](#updates) for supported installations.
+
+In Cue’s model menu, search for a provider or a model. OpenCode shows the provider before the slash. That service receives your request and sets its price and data policy. Check the selection before sending, especially when the same model is available through more than one service. If Muse Code offers no model selector, **Account default** uses the model configured in Muse.
+
+These clients start a fresh session per message with recent chat and song details. Start a new thread to leave earlier messages out. They can use Cue’s song tools and local audio measurements. Mix listening is unavailable through these connections.
+
+### More agents and local models
+
+In **Settings → Providers → Add provider**, search by client name or choose **Agents** or **Local**. **Set up** shows the command or port. **Connect** asks for models without sending a prompt or song. Choose a model from the Cue menu before sending. Use **Configure** to change settings or remove a connection.
+
+![Add provider with local servers, agent clients and a search field](../site/catalog.webp)
+
+**Agents** include GitHub Copilot CLI, Mistral Vibe, Kimi Code, Qwen Code, Kiro CLI, Factory Droid, JetBrains Junie, Goose and Pi through the pi-acp adapter. Use the setup link to install each client and sign in through it. Choose its executable if Vibe cannot find it. Some clients expose only their account default or need an adapter that supports Cue’s song tools. Newer ACP model selectors and the original ACP model list are both supported.
+
+**Custom ACP** accepts up to eight named clients that speak Agent Client Protocol over standard input and output. Choose a trusted executable and enter one literal argument per line. There is no shell expansion. Vibe saves arguments in local preferences in plain text. Keep credentials in the client. Check that the client’s tools, permissions and data policy suit your work. Clients run as your user and can have their own tools and network access.
+
+**Local** connects directly to a server on this computer. Start Ollama on port 11434, LM Studio’s local server on 1234 or vLLM on 8000. Change the port to match your server if needed. Load a chat model and choose **Refresh models**. Use **Text-only mode** for a model that cannot call tools. The connection uses HTTP on 127.0.0.1 with no proxy, redirects or API key. Vibe excludes identified Ollama cloud models. Check your server’s own routing and logging settings before sharing private work. Local requests include text and measurements. Remove image attachments and the mix first.
 
 ### Plans, limits and usage
 
-**Settings → Providers** has a card for each provider. It shows the installed version, who is signed in, how much of each limit is used and when it starts over. The switch turns a provider off in Vibe only and leaves its client signed in. A provider that is answering a thread cannot be turned off or updated until it finishes. The others are not affected. **Sign out…** signs its client out for every app on this computer, after asking. Vibe reads limits through the client itself, when you open the page or press **Refresh**, and sends no message to do it.
+**Settings → Providers** has a card for each provider. It shows the installed version and any account or limit details the integration supports. The switch turns a provider off in Vibe only and leaves its client signed in. A provider that is answering a thread cannot be turned off or updated until it finishes. The others are not affected. Where available, **Sign out…** signs its client out for every app on this computer, after asking. Vibe reads limits through the client itself, when you open the page or press **Refresh**, and sends no message to do it.
 
-**Settings → Usage** adds up every message Vibe sent through all three: messages, tokens, how many tokens came from the cache, time spent, a chart by day and a table by model. Choose 7 days, 30 days or all time. With ChatGPT connected it also shows your whole Codex account as OpenAI counts it. Other apps on your Google and Claude plans count toward their limits but not toward these totals.
+**Settings → Usage** counts Cue activity on this computer. Choose 7 days, 30 days or all retained history. Select **Tokens**, **Est. cost**, **Messages** or **Working** to change the chart. Select a provider in the legend to filter the chart and totals. Choose **All** to compare providers again. Hover over a bar to see the dates and amounts. Longer periods group nearby days. Switch between **Models** and **Days** for the breakdown.
+
+![Usage by provider with a daily chart, cached tokens and a model breakdown](../site/usage.webp)
+
+Input, cache hits and output are shown separately. Token counts depend on what the client reports. A dash means no data. Select a model row to set USD rates per million input, cached input and output tokens. The estimate uses those rates for all dates and shows the share of reported tokens covered by them. It excludes unpriced models and cannot account for subscriptions, free allowances or tiered pricing. Use **Clear** in the rate editor to remove a rate.
+
+When available, the separate ChatGPT account section includes Codex activity in other apps as OpenAI counts it. Other apps on your Google and Claude plans count toward their limits but are outside Cue’s totals.
 
 The totals start with the first message you send after updating Vibe.
 
@@ -542,12 +575,12 @@ Threads edit their own project even while another tab is active, and several thr
 
 **Online sample search.** When Cue looks for a sound online, Vibe sends a few search words to Openverse and Wikimedia Commons, then downloads the chosen recording from Freesound or Wikimedia. Those services see your IP address and the words. Vibe sends no song, chat, account or device details. Recordings and their credits are kept in `~/.vibe/samples/`. Turn off **Web research and online samples** in **Settings** to stop these searches. Cue can choose a catalog ID or audio already in the project. It cannot run a shell, open arbitrary URLs or browse local folders.
 
-**Your plan, through the provider's own app.** Cue runs on the unmodified [Codex CLI](https://developers.openai.com/codex/cli/), [Antigravity CLI](https://antigravity.google/docs/cli/) or [Claude Code](https://code.claude.com/docs/en/overview) that you install and sign in to yourself. Vibe is a window onto that agent, in the way an editor extension is.
+**Your plan, through the provider's own app.** Cue runs through a [supported client](#cue-setup) that you install and sign in to yourself. Vibe is a window onto that agent, in the way an editor extension is.
 
 - The provider's client signs in, stores credentials, picks its own steps and calls the model. Vibe never reads, copies or stores a token, and never contacts a model service itself.
-- Each message you send becomes one prompt to that client. Vibe offers it a small set of song tools over the [Model Context Protocol](https://modelcontextprotocol.io): edit, inspect, script, act, remember, plan and ask. The client decides when to use them. Its own tools for programming, such as a command line, stay off, and so do rules you wrote for coding agents.
+- Each message you send becomes one prompt to that client. Vibe offers it a small set of song tools over the [Model Context Protocol](https://modelcontextprotocol.io): edit, inspect, script, act, remember, plan and ask. The client decides when to use them. Vibe requests a restricted tool set. Review your client’s own settings, extensions and data policy before connecting.
 - Vibe has no API key field, hosted relay, account pool, account rotation or way around a usage limit. If your plan runs out, Cue waits until your provider lets you continue.
-- Vibe keeps the client open between messages so replies start sooner, and closes it after fifteen minutes. Opening it sends no prompt and nothing about your song.
+- Vibe can keep Codex and Antigravity open between messages so replies start sooner. Idle sessions close after fifteen minutes. Opening it sends no prompt and nothing about your song.
 - Nothing is sent without your action. An extra pass you allowed or a follow-up you scheduled is a separate prompt on your plan, and Stop ends all of them.
 
 Your provider decides your limits, charges and data policy. A work or school plan may have extra rules. Use only your own account.
@@ -556,13 +589,13 @@ Your provider decides your limits, charges and data policy. A work or school pla
 
 **What is kept.** Cue remembers your selected provider, model, reasoning level, mode, skill preferences, control sound settings and disconnect choices in `~/.vibe/producer.json`. It never puts credentials, email, audio, chat or drafts in that file. Vibe checks every enabled client on launch. Switching threads leaves those checks running. A silent check can contact the client without sending your music. Connecting explicitly may open the provider's sign-in flow.
 
-**Usage counts stay on this computer.** `~/.vibe/usage.json` keeps the number of messages, tokens and seconds per day and model for 400 days. It holds no prompts, songs or account details. Delete it to start over.
+**Usage counts stay on this computer.** `~/.vibe/usage.json` keeps the number of messages, tokens and seconds per day and model for up to 400 active days. It holds no prompts, songs or account details. Delete it to start over.
 
 **Thread history stays on this computer.** Saved projects remember messages, work details, Cue’s notes about the song, drafts, pins, mode, model and reasoning preferences as plain JSON in `~/.vibe/threads/`. Local projects are matched by file path, cloud projects by account and project ID. Moving a file outside Vibe can leave its previous history behind. The song file and cloud sync exclude this archive. Starting a conversation in a new song creates a local project for its history. Use the pencil menu to export a private `.vibechat` file, delete a thread or clear a project's threads.
 
 Sending a message shares the recent chat with the provider you picked, including parts that came from another provider, an import or an earlier sign-in. Start a new thread to leave them out. An interrupted request can be recovered as a draft. Disconnecting keeps your local history. Official clients and providers may retain logs or conversations. Stopping a request cannot recall information already sent.
 
-**How clients run.** Vibe starts the client in a temporary work directory with a read-only Codex session, the Antigravity sandbox or Claude Code with built-in tools disabled. It approves only its own song tools and declines every other permission request. Tools you set up for coding in Codex are left out of song sessions. Vibe can keep a client open between messages to speed up follow-ups. The song tools listen only on this computer, use a random key per session and reject calls while idle. Signing out or quitting Vibe closes idle clients. The clients are local programs with their own permissions, so install them only from a trusted source.
+**How clients run.** Vibe starts the client in a temporary work directory with a read-only Codex session, the Antigravity sandbox or Claude Code with built-in tools disabled. OpenCode uses a Cue agent that denies tools outside Vibe. Grok uses a profile for MCP discovery and calls. Muse uses an empty preset with shell, writes and web tools disabled. It approves only its own song tools and declines every other permission request. Tools you set up for coding in Codex are left out of song sessions. Vibe can keep a client open between messages to speed up follow-ups. The song tools listen only on this computer, use a random key per session and reject calls while idle. Signing out or quitting Vibe closes idle clients. The clients are local programs with their own permissions, so install them only from a trusted source.
 
 **OpenAI.** Vibe is a local, open-source app that signs in through the [Codex App Server](https://learn.chatgpt.com/docs/app-server). OpenAI says such apps can continue using it and that it is not for commercial or hosted services, so Vibe is neither. Use falls under [OpenAI's terms](https://openai.com/policies/terms-of-use/). See [your usage](https://chatgpt.com/codex/settings/usage).
 

@@ -1,5 +1,6 @@
 //! The preference file is deliberately incapable of storing identities, tokens, chat or attachments.
 use super::*;
+use crate::providers::Setup;
 use crate::studio::shortcuts::Chord;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,12 +18,15 @@ pub(super) struct Preferences {
     pub sounds: SoundSettings,
     #[serde(alias = "google")]
     pub provider: Provider,
+    pub setups: Vec<(Provider, Setup)>,
+    /// USD per million uncached input, cached input, and output tokens.
+    pub rates: Vec<(Provider, String, [f64; 3])>,
     #[serde(deserialize_with = "routes")]
-    pub models: [String; 3],
+    pub models: [String; Provider::COUNT],
     #[serde(deserialize_with = "routes")]
-    pub efforts: [Option<String>; 3],
+    pub efforts: [Option<String>; Provider::COUNT],
     #[serde(deserialize_with = "routes")]
-    pub disconnected: [bool; 3],
+    pub disconnected: [bool; Provider::COUNT],
     /// Starred models, shown first in the model menu.
     pub favorites: Vec<(Provider, String)>,
     pub mode: Mode,
@@ -244,11 +248,11 @@ impl StudioPrefs {
     }
 }
 pub(super) fn slot(p: Provider) -> usize {
-    p as usize
+    p.slot()
 }
 fn routes<'de, D: serde::Deserializer<'de>, T: Deserialize<'de> + Default>(
     d: D,
-) -> Result<[T; 3], D::Error> {
+) -> Result<[T; Provider::COUNT], D::Error> {
     let mut values = Vec::<T>::deserialize(d)?.into_iter();
     Ok(std::array::from_fn(|_| values.next().unwrap_or_default()))
 }
@@ -256,7 +260,7 @@ impl Preferences {
     fn read(path: &Path) -> Self {
         let mut value: Self = fs::metadata(path)
             .ok()
-            .filter(|m| m.len() <= 32768)
+            .filter(|m| m.len() <= 256 * 1024)
             .and_then(|_| fs::read(path).ok())
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
@@ -278,7 +282,7 @@ impl Preferences {
         if self.models[i].is_empty() {
             return true;
         }
-        if !c.select_model(&self.models[i]) {
+        if !c.restore_model(p, &self.models[i]) {
             return false;
         }
         if let Some(e) = &self.efforts[i] {
@@ -294,8 +298,8 @@ pub(super) struct Settings {
     saved: Preferences,
     // Account checks follow the workspace, unlike a conversation's active
     // provider request. Loading or switching a thread cannot cancel a check.
-    checks: [Option<Job>; 3],
-    problems: [Option<String>; 3],
+    checks: [Option<Job>; Provider::COUNT],
+    problems: [Option<String>; Provider::COUNT],
     send: Option<mpsc::Sender<Preferences>>,
     failed: mpsc::Receiver<()>,
     worker: Option<thread::JoinHandle<()>>,
@@ -317,7 +321,7 @@ impl Settings {
         });
         Self {
             saved,
-            checks: [None, None, None],
+            checks: Default::default(),
             problems: Default::default(),
             send: Some(tx),
             failed,
@@ -365,10 +369,18 @@ impl Producer {
     }
     fn check_account(&mut self, provider: Provider) {
         let i = slot(provider);
+        let setup = self.setup(provider);
         if !self.prefs.disconnected[i]
+            && (!provider.external() || !self.prefs.models[i].is_empty())
             && let Some(s) = self.settings.as_mut()
         {
-            s.checks[i].get_or_insert_with(|| Job::resume(provider));
+            s.checks[i].get_or_insert_with(|| {
+                if provider.external() {
+                    Job::check(provider, setup)
+                } else {
+                    Job::resume(provider)
+                }
+            });
         }
     }
     pub(super) fn resume(&mut self) {
@@ -411,6 +423,10 @@ impl Producer {
                 _ => continue,
             };
             let available = self.prefs.select(provider, &mut account);
+            if provider.external() && self.prefs.models[i].is_empty() {
+                self.prefs.models[i].clone_from(&account.model);
+                self.remember();
+            }
             if active {
                 if self.connection.is_none() {
                     if !available && self.restored_model.is_none() && self.error.is_none() {
@@ -421,7 +437,6 @@ impl Producer {
                     self.remember();
                 }
             } else if self.accounts[i].is_none() {
-                // A saved model that is gone leaves the client's own default.
                 self.accounts[i] = Some(account);
             }
             self.adopt_ready_provider();
@@ -432,6 +447,7 @@ impl Producer {
         let account = |model: &str, identity: &str| {
             Some(Connected {
                 model: model.into(),
+                models: vec![(model.to_owned(), false)],
                 identity: identity.into(),
                 ..Default::default()
             })
@@ -439,6 +455,9 @@ impl Producer {
         self.connection = account("gpt-5.6-sol", "you@example.com · Plus");
         self.accounts[slot(Provider::Google)] = account("gemini-neon", "");
         self.accounts[slot(Provider::Claude)] = account("claude-opus-5-6", "");
+        self.accounts[slot(Provider::OpenCode)] = account("opencode/big-pickle", "");
+        self.accounts[slot(Provider::Grok)] = account("grok-4.6", "");
+        self.accounts[slot(Provider::Muse)] = account("muse-spark-1.2", "");
     }
     pub(crate) fn account(&self, p: Provider) -> Account {
         let i = slot(p);
@@ -459,25 +478,91 @@ impl Producer {
         }
     }
     /// What a provider offers this thread, if someone is signed in.
-    pub(super) fn connected(&self, p: Provider) -> Option<&Connected> {
+    pub(crate) fn connected(&self, p: Provider) -> Option<&Connected> {
         if p == self.provider {
             self.connection.as_ref()
         } else {
             self.accounts[slot(p)].as_ref()
         }
     }
+    pub(crate) fn setup(&self, p: Provider) -> Setup {
+        self.prefs
+            .setups
+            .iter()
+            .find(|(provider, _)| *provider == p)
+            .map(|(_, setup)| setup.clone())
+            .unwrap_or_default()
+    }
+    pub(crate) fn rate(&self, p: Provider, model: &str) -> Option<[f64; 3]> {
+        self.prefs
+            .rates
+            .iter()
+            .find(|(provider, id, _)| *provider == p && id == model)
+            .map(|(_, _, rates)| *rates)
+            .filter(|rates| rates.iter().all(|v| (0.0..=1_000_000.).contains(v)))
+    }
+    pub(crate) fn set_rate(&mut self, p: Provider, model: &str, rate: Option<[f64; 3]>) {
+        self.prefs
+            .rates
+            .retain(|(provider, id, _)| *provider != p || id != model);
+        if let Some(rate) = rate {
+            self.prefs.rates.push((p, model.into(), rate));
+        }
+        self.remember();
+    }
+    pub(crate) fn provider_name(&self, p: Provider) -> String {
+        self.connected(p)
+            .map(|c| c.setup.title(p))
+            .unwrap_or_else(|| self.setup(p).title(p))
+    }
+    pub(crate) fn configured(&self, p: Provider) -> bool {
+        self.connected(p).is_some()
+            || self.prefs.setups.iter().any(|(provider, _)| *provider == p)
+            || !self.prefs.models[slot(p)].is_empty()
+            || self.account(p).problem.is_some()
+    }
+    pub(crate) fn configure_provider(&mut self, p: Provider, setup: Setup) {
+        if !p.external() {
+            return;
+        }
+        self.prefs.setups.retain(|(provider, _)| *provider != p);
+        self.prefs.setups.push((p, setup));
+        self.sign_in(p);
+    }
+    pub(crate) fn remove_provider(&mut self, p: Provider) {
+        self.leave(p);
+        self.prefs.setups.retain(|(provider, _)| *provider != p);
+        self.prefs.models[slot(p)].clear();
+        if p.custom() {
+            self.prefs.rates.retain(|(id, _, _)| *id != p);
+        }
+        self.prefs.efforts[slot(p)] = None;
+        self.prefs.favorites.retain(|(provider, _)| *provider != p);
+        self.remember();
+    }
     /// May open the provider's own sign-in page.
     pub(crate) fn sign_in(&mut self, p: Provider) {
         self.forget_account(p);
         let i = slot(p);
         self.prefs.disconnected[i] = false;
+        let setup = self.setup(p);
         if let Some(s) = self.settings.as_mut() {
-            s.checks[i] = Some(Job::start(p, None, None));
+            s.checks[i] = Some(if p.external() {
+                Job::check(p, setup)
+            } else {
+                Job::start(p, None, None)
+            });
         }
         self.remember();
     }
     /// Vibe stops using the account. Its client stays signed in.
     pub(crate) fn leave(&mut self, p: Provider) {
+        if p.external()
+            && let Some(c) = self.connected(p)
+            && !self.prefs.setups.iter().any(|(id, _)| *id == p)
+        {
+            self.prefs.setups.push((p, c.setup.clone()));
+        }
         self.forget_account(p);
         self.prefs.disconnected[slot(p)] = true;
         self.remember();
@@ -599,12 +684,27 @@ impl Producer {
 mod tests {
     use super::*;
     #[test]
+    fn opencode_never_substitutes_another_service_for_a_missing_model() {
+        let mut prefs = Preferences::default();
+        prefs.models[slot(Provider::OpenCode)] = "old/model".into();
+        let mut c = Connected {
+            model: "new/model".into(),
+            models: vec![("new/model".into(), false)],
+            ..Default::default()
+        };
+        assert!(!prefs.select(Provider::OpenCode, &mut c));
+        assert_eq!(c.model, "old/model");
+        assert!(c.select_model("new/model"));
+    }
+    #[test]
     fn legacy_routes_and_claude_remain_distinct() {
         let old = serde_json::json!({"google":true,"models":["o","g"],"disconnected":[true,false]});
         let prefs: Preferences = serde_json::from_value(old).unwrap();
         assert_eq!(prefs.provider, Provider::Google);
-        assert_eq!(prefs.models, ["o", "g", ""]);
-        assert_eq!(prefs.disconnected, [true, false, false]);
+        assert_eq!(&prefs.models[..2], ["o", "g"]);
+        assert!(prefs.models[2..].iter().all(String::is_empty));
+        assert!(prefs.disconnected[0]);
+        assert!(!prefs.disconnected[1..].iter().any(|v| *v));
         let mut a = Producer::default();
         for p in Provider::ALL {
             a.switch_route(p);
@@ -624,13 +724,15 @@ mod tests {
         let mut settings = Settings::open(folder.path().join("settings.json"));
         let (one, first) = Job::fixture();
         let (two, second) = Job::fixture();
-        settings.checks = [Some(one), Some(two), None];
+        settings.checks[0] = Some(one);
+        settings.checks[1] = Some(two);
         let mut a = Producer {
             settings: Some(settings),
             ..Default::default()
         };
-        a.prefs.models = ["saved".into(), "second".into(), String::new()];
-        a.prefs.efforts = [Some("high".into()), None, None];
+        a.prefs.models[0] = "saved".into();
+        a.prefs.models[1] = "second".into();
+        a.prefs.efforts[0] = Some("high".into());
         let mut other = a.fresh();
         other.provider = Provider::Google;
         a.exchange(&mut other);

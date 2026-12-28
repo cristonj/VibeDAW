@@ -19,6 +19,7 @@ VIEWS = (
     ("threads", "threads", True, "threads", None),
     ("producer", "song", False, "activity", (1356, 119, 1800, 624)),
     ("settings", "settings", True, "settings", (106, 62, 1144, 787)),
+    ("catalog", "settings", True, "catalog", (106, 62, 1144, 787)),
     ("usage", "settings", True, "usage", (106, 62, 1144, 787)),
     ("mixer", "song", True, "mixer", (1, 500, 890, 812)),
     ("rack", "song", True, "rack", (1, 500, 890, 812)),
@@ -54,6 +55,8 @@ def capture(exe, folder):
                    VIBE_CAPTURE_SIZE="x".join(str(n / scale) for n in FRAME[compact]))
         if name == "settings":
             env["VIBE_PAGE"] = "providers"
+        elif name == "catalog":
+            env["VIBE_PAGE"] = "add-provider"
         elif name == "usage":
             env["VIBE_PAGE"] = "usage"
         elif name == "roll":

@@ -3,9 +3,10 @@
 //! Vibe reads the latest GitHub release, downloads the package that matches
 //! how this copy was installed, checks it against the release's SHA256SUMS
 //! and installs it after the studio closes, then starts the new version.
-//! Provider clients update themselves through their own `update` command.
-//! Every network request goes to GitHub over HTTPS. Nothing about the
-//! musician or their songs is sent.
+//! Provider clients use their installed updater or their original package manager.
+
+mod batch;
+pub use batch::{Outcome, Target, installing};
 
 use crate::providers::Provider;
 use anyhow::{Context as _, Result, bail, ensure};
@@ -94,7 +95,9 @@ impl ClientUpdate {
 #[derive(Default)]
 struct Shared {
     app: AppUpdate,
-    clients: [ClientUpdate; 3],
+    batch: batch::Batch,
+    generation: u64,
+    clients: [ClientUpdate; Provider::COUNT],
     package: Option<Package>,
     /// Why the system's installer did not open.
     trouble: Option<String>,
@@ -177,7 +180,7 @@ impl Updates {
     }
 
     pub fn client(&self, provider: Provider) -> ClientUpdate {
-        self.shared.lock().unwrap().clients[provider as usize].clone()
+        self.shared.lock().unwrap().clients[provider.slot()].clone()
     }
 
     /// Why the last update could not be handed over, told once.
@@ -199,7 +202,7 @@ impl Updates {
     }
 
     fn set_client(&self, ctx: &Context, provider: Provider, state: ClientUpdate) {
-        self.shared.lock().unwrap().clients[provider as usize] = state;
+        self.shared.lock().unwrap().clients[provider.slot()] = state;
         ctx.request_repaint();
     }
 
@@ -207,7 +210,7 @@ impl Updates {
     pub fn example(&self) {
         let mut shared = self.shared.lock().unwrap();
         shared.app = AppUpdate::UpToDate;
-        shared.clients = [
+        shared.clients[..6].clone_from_slice(&[
             ClientUpdate::Installed {
                 version: "0.179.0".into(),
                 latest: Some("0.181.0".into()),
@@ -220,15 +223,29 @@ impl Updates {
                 version: "2.1.355".into(),
                 latest: Some("2.1.355".into()),
             },
-        ];
+            ClientUpdate::Installed {
+                version: "2.2.7".into(),
+                latest: None,
+            },
+            ClientUpdate::Installed {
+                version: "1.0.100".into(),
+                latest: None,
+            },
+            ClientUpdate::Installed {
+                version: "1.5.5".into(),
+                latest: None,
+            },
+        ]);
     }
 
     /// Ask GitHub for the latest release. Quiet unless something is newer.
     pub fn check(&self, ctx: &Context) {
-        if matches!(
-            self.app(),
-            AppUpdate::Checking | AppUpdate::Downloading(..) | AppUpdate::Ready(_)
-        ) {
+        if self.running()
+            || matches!(
+                self.app(),
+                AppUpdate::Checking | AppUpdate::Downloading(..) | AppUpdate::Ready(_)
+            )
+        {
             return;
         }
         self.set_app(ctx, AppUpdate::Checking);
@@ -245,30 +262,9 @@ impl Updates {
         });
     }
 
-    /// Download and verify the latest release for this installation.
-    pub fn download(&self, ctx: &Context) {
-        if matches!(self.app(), AppUpdate::Downloading(..) | AppUpdate::Ready(_)) {
-            return;
-        }
-        let (this, ctx) = (self.clone(), ctx.clone());
-        self.set_app(&ctx, AppUpdate::Downloading(String::new(), 0.));
-        std::thread::spawn(move || {
-            let result = this.fetch(&ctx);
-            let state = match result {
-                Ok((version, package)) => {
-                    this.shared.lock().unwrap().package = Some(package);
-                    AppUpdate::Ready(version)
-                }
-                Err(e) => AppUpdate::Failed(format!("Update failed. {e:#}")),
-            };
-            this.set_app(&ctx, state);
-        });
-    }
-
-    fn fetch(&self, ctx: &Context) -> Result<(String, Package)> {
+    fn fetch(&self, ctx: &Context, release: Release) -> Result<(String, Package)> {
         let exe = std::env::current_exe()?;
         let kind = Kind::detect(&exe).context("Updates are not available on this system")?;
-        let release = latest()?;
         ensure!(
             newer(&release.version, CURRENT),
             "Vibe {CURRENT} is already the latest version"
@@ -333,7 +329,17 @@ impl Updates {
     /// Read each provider client's version. Runs the clients, so only call
     /// it when someone opens the update controls.
     pub fn read_clients(&self, ctx: &Context) {
+        let generation = {
+            let shared = self.shared.lock().unwrap();
+            if shared.batch.running {
+                return;
+            }
+            shared.generation
+        };
         for provider in Provider::ALL {
+            if provider.preset().is_some() || provider.port().is_some() || provider.custom() {
+                continue;
+            }
             if matches!(self.client(provider), ClientUpdate::Updating(_)) {
                 continue;
             }
@@ -343,47 +349,25 @@ impl Updates {
                     None => ClientUpdate::Missing,
                     Some(client) => match client.version() {
                         Ok(version) => ClientUpdate::Installed {
-                            latest: package(provider).and_then(|p| npm_latest(p).ok()),
+                            latest: client
+                                .npm_package(provider)
+                                .or_else(|| {
+                                    (!provider.external()).then(|| package(provider)).flatten()
+                                })
+                                .and_then(|p| npm_latest(p).ok()),
                             version,
                         },
                         Err(e) => ClientUpdate::Failed(format!("{e:#}")),
                     },
                 };
-                this.set_client(&ctx, provider, state);
+                let mut shared = this.shared.lock().unwrap();
+                if generation == shared.generation {
+                    shared.clients[provider.slot()] = state;
+                    drop(shared);
+                    ctx.request_repaint();
+                }
             });
         }
-    }
-
-    /// Update one client and report the version it ends on.
-    pub fn update_client(&self, ctx: &Context, provider: Provider) {
-        let Some(client) = Client::find(provider) else {
-            return;
-        };
-        let (before, latest) = match self.client(provider) {
-            ClientUpdate::Installed {
-                version, latest, ..
-            } => (version, latest),
-            ClientUpdate::Updated { version, .. } => (version, None),
-            _ => (String::new(), None),
-        };
-        self.set_client(ctx, provider, ClientUpdate::Updating(before.clone()));
-        let (this, ctx) = (self.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            // An idle client would hold on to the program being replaced.
-            crate::providers::leave(provider);
-            let state = match client
-                .update(provider, latest.as_deref())
-                // What runs next may be a new copy somewhere else.
-                .and_then(|()| Client::find(provider).unwrap_or(client).version())
-            {
-                Ok(version) => ClientUpdate::Updated {
-                    changed: version != before,
-                    version,
-                },
-                Err(e) => ClientUpdate::Failed(format!("{e:#}")),
-            };
-            this.set_client(&ctx, provider, state);
-        });
     }
 }
 
@@ -679,6 +663,7 @@ open "$3""#,
 #[derive(Clone, Debug)]
 struct Client {
     exe: PathBuf,
+    script: Option<PathBuf>,
     /// The npm global prefix for clients installed with `npm install -g`.
     npm: Option<PathBuf>,
     /// Another app's private copy. Changing it would break that app.
@@ -687,9 +672,15 @@ struct Client {
 
 impl Client {
     fn find(provider: Provider) -> Option<Self> {
-        let exe = provider.executable()?;
+        if provider.port().is_some() || provider.custom() {
+            return None;
+        }
+        let (exe, script) = crate::providers::Setup::default()
+            .executable(provider)
+            .ok()?;
+        let entry = script.as_deref().unwrap_or(&exe);
         // Resolve symlinks, but keep a plain drive path that npm accepts on Windows.
-        let real = fs::canonicalize(&exe)
+        let real = fs::canonicalize(entry)
             .ok()
             .map(|p| {
                 let text = p.to_string_lossy();
@@ -698,7 +689,7 @@ impl Client {
                     _ => p,
                 }
             })
-            .unwrap_or_else(|| exe.clone());
+            .unwrap_or_else(|| entry.to_path_buf());
         let npm = real
             .ancestors()
             .filter(|p| p.file_name().is_some_and(|n| n == "node_modules"))
@@ -712,17 +703,22 @@ impl Client {
         Some(Self {
             borrowed: exe.components().any(|c| c.as_os_str() == ".t3"),
             npm,
+            script,
             exe,
         })
     }
 
     fn version(&self) -> Result<String> {
-        let out = quiet(&self.exe).arg("--version").output()?;
+        let out = batch::run(
+            quiet(&self.exe).args(self.script.iter()).arg("--version"),
+            Duration::from_secs(20),
+        )?;
+        done(&out)?;
         let text = String::from_utf8_lossy(&out.stdout);
         text.split_whitespace()
-            .rev()
-            .find(|word| word.chars().next().is_some_and(|c| c.is_ascii_digit()))
-            .map(|v| v.trim_start_matches('v').to_owned())
+            .map(|v| v.trim_start_matches('v'))
+            .find(|word| word.contains('.') && word.starts_with(|c: char| c.is_ascii_digit()))
+            .map(str::to_owned)
             .context("Could not read the client version")
     }
 
@@ -732,24 +728,26 @@ impl Client {
         if self.borrowed {
             return self.adopt(&provider.home().context("No home folder")?);
         }
-        let out = match (package(provider), &self.npm) {
+        let out = match (self.npm_package(provider), &self.npm) {
             (Some(package), Some(prefix)) => {
                 let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
                 let spec = format!("{package}@{}", latest.unwrap_or("latest"));
-                quiet(Path::new(npm))
-                    .args([
-                        "install",
-                        "--global",
-                        "--no-fund",
-                        "--no-audit",
-                        &spec,
-                        "--prefix",
-                    ])
-                    .arg(prefix)
-                    .output()
-                    .context("Could not run npm")?
+                batch::run(
+                    quiet(Path::new(npm))
+                        .args([
+                            "install",
+                            "--global",
+                            "--no-fund",
+                            "--no-audit",
+                            &spec,
+                            "--prefix",
+                        ])
+                        .arg(prefix),
+                    Duration::from_secs(180),
+                )
+                .context("Could not run npm")?
             }
-            _ => quiet(&self.exe).arg("update").output()?,
+            _ => batch::run(&mut self.native_update(provider)?, Duration::from_secs(180))?,
         };
         done(&out)
     }
@@ -762,9 +760,15 @@ impl Client {
         fs::create_dir_all(home)?;
         let result = fs::copy(&self.exe, &own)
             .context("Could not copy the client")
-            .and_then(|_| done(&quiet(&own).arg("update").output()?));
+            .and_then(|_| {
+                done(&batch::run(
+                    quiet(&own).arg("update"),
+                    Duration::from_secs(180),
+                )?)
+            });
         let copy = Self {
             exe: own.clone(),
+            script: None,
             npm: None,
             borrowed: false,
         };
@@ -808,7 +812,12 @@ fn package(provider: Provider) -> Option<&'static str> {
     match provider {
         Provider::OpenAI => Some("@openai/codex"),
         Provider::Claude => Some("@anthropic-ai/claude-code"),
-        Provider::Google => None,
+        Provider::OpenCode => Some("@opencode/cli"),
+        Provider::Copilot => Some("@github/copilot"),
+        Provider::Qwen => Some("@qwen-code/qwen-code"),
+        Provider::Pi => Some("pi-acp"),
+        Provider::Kimi => Some("@moonshot-ai/kimi-code"),
+        _ => None,
     }
 }
 

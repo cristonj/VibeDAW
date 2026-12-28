@@ -12,6 +12,10 @@ fn capitalized(word: &str) -> String {
 }
 
 pub(crate) fn model_name(id: &str) -> String {
+    // Preserve the upstream service even when two OpenCode providers offer the same model.
+    if let Some((provider, model)) = id.split_once('/') {
+        return format!("{provider} / {model}");
+    }
     if let Some(id) = id.strip_prefix("claude-") {
         let mut parts = id.split('-');
         let name = capitalized(parts.next().unwrap_or_default());
@@ -37,6 +41,8 @@ pub(crate) fn model_name(id: &str) -> String {
     let mut name = match words.next() {
         Some("gpt") => "GPT".to_owned(),
         Some("gemini") => "Gemini".to_owned(),
+        Some("grok") => "Grok".to_owned(),
+        Some("muse") => "Muse".to_owned(),
         _ => return id.to_owned(),
     };
     for word in words {
@@ -67,7 +73,7 @@ pub(crate) struct PlanLeft {
     pub used: f32,
     pub resets: Option<i64>,
 }
-pub(crate) type Plans = [Option<PlanLeft>; 3];
+pub(crate) type Plans = [Option<PlanLeft>; Provider::COUNT];
 
 fn ink_for(used: f32) -> Color32 {
     match used {
@@ -118,7 +124,7 @@ pub(super) fn model_button(
         )
     });
     let plan = plans[slot(a.provider)].as_ref();
-    let mut hint = format!("{} · {full}", a.provider.title());
+    let mut hint = format!("{} · {full}", a.provider_name(a.provider));
     if let Some(p) = plan {
         hint.push_str(&format!("\n{} {:.0}% used", p.name, p.used * 100.));
     }
@@ -176,7 +182,7 @@ type Entry = (Provider, String, bool);
 fn entries(a: &Producer, query: &str) -> Vec<(Option<Provider>, Vec<Entry>)> {
     let words: Vec<_> = query.split_whitespace().map(str::to_lowercase).collect();
     let fits = |p: Provider, id: &str| {
-        let text = format!("{} {} {id}", p.title(), model_name(id)).to_lowercase();
+        let text = format!("{} {} {id}", a.provider_name(p), model_name(id)).to_lowercase();
         words.iter().all(|w| text.contains(w))
     };
     let models = |p: Provider| {
@@ -255,7 +261,7 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
                     None => label(ui, "Starred"),
                     Some(p) => {
                         let ready = a.connected(*p).is_some();
-                        if searching && models.is_empty() {
+                        if !ready && (searching || p.external() || count > 0) {
                             continue;
                         }
                         // Everything it offers is starred already.
@@ -272,8 +278,13 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
                     let current =
                         *p == a.provider && a.connection.as_ref().is_some_and(|c| c.model == *id);
                     let marked = (searching || up || down || find.at > 0) && row == find.at;
-                    let (hit, starred) =
-                        model_row(ui, (*p, id, *audio), provider.is_none(), current, marked);
+                    let (hit, starred) = model_row(
+                        ui,
+                        (&a.provider_name(*p), *p, id, *audio),
+                        provider.is_none(),
+                        current,
+                        marked,
+                    );
                     if marked && (up || down) {
                         hit.scroll_to_me(None);
                     }
@@ -302,7 +313,12 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
         a.remember();
     }
     if let Some(p) = sign_in {
-        a.sign_in(p);
+        if p.external() {
+            a.providers_wanted = Some(p);
+            ui.close();
+        } else {
+            a.sign_in(p);
+        }
     }
     if let Some((p, id)) = chosen {
         a.choose_model(p, &id);
@@ -315,16 +331,22 @@ fn picker(ui: &mut Ui, a: &mut Producer, plans: &Plans) {
     }
     efforts(ui, a);
     ui.separator();
-    if ui
-        .add(
-            InkButton::new(RichText::new("Accounts and limits…").color(DIM))
-                .frame_when_inactive(false),
-        )
-        .clicked()
-    {
-        a.providers_wanted = true;
-        ui.close();
-    }
+    ui.horizontal(|ui| {
+        if ui.ink_button("Add provider…").clicked() {
+            a.add_provider = true;
+            ui.close();
+        }
+        if ui
+            .add(
+                InkButton::new(RichText::new("Manage providers").color(DIM))
+                    .frame_when_inactive(false),
+            )
+            .clicked()
+        {
+            a.providers_wanted = Some(a.provider);
+            ui.close();
+        }
+    });
 }
 
 /// The provider's name with what is left of the plan, or a way to sign in.
@@ -333,7 +355,7 @@ fn heading(ui: &mut Ui, a: &Producer, p: Provider, plan: Option<&PlanLeft>) -> b
     let mut sign_in = false;
     ui.horizontal(|ui| {
         ui.set_min_height(22.);
-        ui.label(RichText::new(p.title()).size(12.).color(DIM));
+        ui.add(Label::new(RichText::new(a.provider_name(p)).size(12.).color(DIM)).truncate());
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             match account.standing {
                 Standing::Connected => {
@@ -349,7 +371,14 @@ fn heading(ui: &mut Ui, a: &Producer, p: Provider, plan: Option<&PlanLeft>) -> b
                 Standing::Checking => {
                     ui.spinner();
                 }
-                _ => sign_in = ui.add(InkButton::new("Sign in").small()).clicked(),
+                _ => {
+                    sign_in = ui
+                        .add(
+                            InkButton::new(if p.external() { "Set up…" } else { "Sign in" })
+                                .small(),
+                        )
+                        .clicked()
+                }
             }
         });
     });
@@ -359,7 +388,7 @@ fn heading(ui: &mut Ui, a: &Producer, p: Provider, plan: Option<&PlanLeft>) -> b
 /// Returns the row and whether its star was pressed.
 fn model_row(
     ui: &mut Ui,
-    (p, id, audio): (Provider, &str, bool),
+    (name_of_provider, p, id, audio): (&str, Provider, &str, bool),
     starred: bool,
     current: bool,
     marked: bool,
@@ -369,7 +398,11 @@ fn model_row(
     let star = Rect::from_min_max(r.right_top() - vec2(28., 0.), r.right_bottom());
     let hit = ui.interact(r.with_max_x(star.left()), key, Sense::click());
     let mark = ui.interact(star, key.with("star"), Sense::click());
-    let name = model_name(id);
+    let name = if starred {
+        format!("{} · {}", name_of_provider, model_name(id))
+    } else {
+        model_name(id)
+    };
     hit.widget_info(|| {
         WidgetInfo::selected(WidgetType::SelectableLabel, true, current, name.as_str())
     });
@@ -381,7 +414,8 @@ fn model_row(
         painter.circle_filled(face.left_center() + vec2(9., 0.), 3., ACCENT);
     }
     let mut job = LayoutJob::simple_singleline(name, FontId::proportional(13.), FG);
-    job.wrap = TextWrapping::truncate_at_width((r.width() - 100.).max(60.));
+    let inset = if audio { 100. } else { 52. };
+    job.wrap = TextWrapping::truncate_at_width((r.width() - inset).max(60.));
     let g = painter.layout_job(job);
     painter.galley(
         ink_origin(&g, face.left_center() + vec2(20., 0.), Align::Min),
@@ -407,7 +441,7 @@ fn model_row(
         .on_hover_text(if starred { "Unstar" } else { "Keep at the top" });
     let hit = hit
         .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(format!("{} · {id}", p.title()));
+        .on_hover_text(format!("{name_of_provider} · {id}"));
     (hit, mark.clicked())
 }
 
@@ -471,12 +505,18 @@ fn one_menu_holds_every_providers_models() {
         ..Default::default()
     };
     a.accounts[slot(Provider::Claude)] = Some(account(&["claude-opus-5-6", "claude-haiku-5-5"]));
+    a.accounts[slot(Provider::OpenCode)] = Some(account(&["alpha/muse-test", "beta/muse-test"]));
     a.prefs.favorites = vec![(Provider::Claude, "claude-haiku-5-5".into())];
     let groups = entries(&a, "");
     assert_eq!(groups[0].1[0].1, "claude-haiku-5-5");
     assert_eq!(groups[1].1.len(), 2);
     assert!(groups[2].1.is_empty(), "Google is not connected");
     assert_eq!(groups[3].1.len(), 1, "A starred model is listed once");
+    let matches = entries(&a, "opencode beta muse");
+    assert_eq!(
+        matches[4].1,
+        [(Provider::OpenCode, "beta/muse-test".into(), false)]
+    );
     let found = entries(&a, "claude opus");
     assert_eq!(found.iter().map(|g| g.1.len()).sum::<usize>(), 1);
     // Another thread keeps its own model while this one moves on.

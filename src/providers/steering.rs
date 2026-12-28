@@ -4,7 +4,7 @@ use crate::producer::MessageFocus;
 
 enum Target {
     Codex(String, String),
-    Google { session: String, cancelling: bool },
+    Acp { session: String, cancelling: bool },
 }
 fn correction(text: &str, s: &MessageFocus) -> Value {
     json!({"musician_request":text,"selection":{
@@ -38,14 +38,14 @@ impl Steering {
     pub fn cancelling(&self) -> bool {
         matches!(
             self.target,
-            Some(Target::Google {
+            Some(Target::Acp {
                 cancelling: true,
                 ..
             })
         )
     }
     /// Keep the same draft and session. Coalesce messages received during cancellation.
-    pub fn google_batch(&mut self, session: &str, first: bool) -> Vec<Value> {
+    pub fn acp_batch(&mut self, session: &str, first: bool) -> Vec<Value> {
         self.connecting = false;
         let mut batch = vec![];
         for (text, delivery, focus) in &mut self.messages {
@@ -54,7 +54,7 @@ impl Steering {
                 *delivery = Delivery::Accepted;
             }
         }
-        self.target = (first || !batch.is_empty()).then(|| Target::Google {
+        self.target = (first || !batch.is_empty()).then(|| Target::Acp {
             session: session.into(),
             cancelling: false,
         });
@@ -126,7 +126,7 @@ impl Rpc {
         }
         let (thread, turn) = match &mut steering.target {
             Some(Target::Codex(thread, turn)) => (thread.clone(), turn.clone()),
-            Some(Target::Google {
+            Some(Target::Acp {
                 session,
                 cancelling,
             }) if !*cancelling => {

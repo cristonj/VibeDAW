@@ -297,7 +297,7 @@ impl Studio {
     fn provider_rows(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.look_for_clients(&ctx);
-        for p in Provider::ALL {
+        for p in Provider::ALL.into_iter().filter(|p| !p.external()) {
             let account = self.producer.account(p);
             let missing = self.updates.client(p) == ClientUpdate::Missing;
             let (company, app) = p.title().split_once(" · ").unwrap_or(("", p.title()));
@@ -307,7 +307,7 @@ impl Studio {
                 _ if missing => format!("{company} · Not installed"),
                 _ => company.into(),
             };
-            ui.push_id(p as usize, |ui| {
+            ui.push_id(p, |ui| {
                 ui.horizontal(|ui| {
                     ui.set_min_height(34.);
                     ui.vertical(|ui| {
@@ -347,6 +347,9 @@ impl Studio {
                     ui.add(Label::new(RichText::new(problem).size(12.).color(AMBER)).wrap());
                 }
             });
+        }
+        if ui.ink_button("More providers…").clicked() {
+            self.producer.add_provider = true;
         }
         label(ui, "You can do this later in Settings · Providers.");
     }

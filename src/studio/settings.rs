@@ -282,7 +282,7 @@ impl Studio {
     }
 
     pub(super) fn settings_window(&mut self, ctx: &Context) {
-        if std::mem::take(&mut self.producer.providers_wanted) {
+        if self.producer.providers_wanted.is_some() || self.producer.add_provider {
             self.settings_open = true;
             self.book.page = Page::Providers;
         }
@@ -317,7 +317,11 @@ impl Studio {
                 ui.add_space(12.);
                 ui.vertical(|ui| {
                     ScrollArea::vertical()
-                        .id_salt(("settings", self.book.page as usize))
+                        .id_salt((
+                            "settings",
+                            self.book.page as usize,
+                            self.book.page == Page::Providers && self.book.providers.browsing(),
+                        ))
                         .auto_shrink([false, false])
                         .min_scrolled_height(height)
                         .max_height(height)
@@ -602,9 +606,7 @@ impl Studio {
 
     fn about_page(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        if self.update_controls(ui) {
-            self.restart_to_update(&ctx);
-        }
+        self.update_controls(ui);
         group(ui, "About");
         row(ui, "Look around", "The tour for new users.", |ui| {
             if ui.ink_button("Start").clicked() {

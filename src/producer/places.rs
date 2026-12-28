@@ -59,7 +59,7 @@ places! {
     Editing "settings_editing" "Settings · Editing" "Settings, Editing" "defaults snap";
     Shortcuts "settings_shortcuts" "Settings · Shortcuts" "Settings, Shortcuts" "keys keyboard";
     Behavior "settings_producer" "Settings · Behavior" "Settings, Behavior" "producer listen web wishes";
-    Providers "settings_providers" "Settings · Providers" "Settings, Providers" "sign in account claude codex chatgpt gemini login";
+    Providers "settings_providers" "Settings · Providers" "Settings, Providers" "sign in account claude codex chatgpt gemini login opencode grok muse";
     Usage "settings_usage" "Settings · Usage" "Settings, Usage" "limits tokens plan";
     Files "settings_files" "Settings · Files & sharing" "Settings, Files & sharing" "folder backup github phone";
     About "settings_about" "Settings · Updates & about" "Settings, Updates & about" "version update tour";

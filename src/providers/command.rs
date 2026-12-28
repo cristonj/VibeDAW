@@ -26,6 +26,11 @@ pub(super) fn bare(exe: &Path, dir: &Path) -> Result<Command> {
         cmd.creation_flags(0x08000000);
     }
     for key in [
+        "XAI_API_KEY",
+        "GROK_API_KEY",
+        "META_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "OPENCODE_API_KEY",
         "OPENAI_API_KEY",
         "CODEX_API_KEY",
         "OPENAI_BASE_URL",
@@ -106,6 +111,7 @@ pub(super) fn command(provider: Provider, exe: &Path, dir: &Path, web: bool) -> 
                 "--sandbox",
             ]);
         }
+        _ => external::configure(&mut cmd, dir, provider)?,
     }
     Ok(cmd)
 }

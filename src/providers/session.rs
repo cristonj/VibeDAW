@@ -42,18 +42,21 @@ struct Pool {
     ready: Vec<Session>,
     opening: Vec<Kind>,
     /// Counts how often each provider was closed, so one still opening then is not kept.
-    closed: [usize; 3],
+    closed: [usize; Provider::COUNT],
 }
 static POOL: Mutex<Pool> = Mutex::new(Pool {
     ready: vec![],
     opening: vec![],
-    closed: [0; 3],
+    closed: [0; Provider::COUNT],
 });
 static OPENED: Condvar = Condvar::new();
 
 /// Opens a conversation in the background unless one already fits the next message.
 pub fn warm(provider: Provider, web: bool, next: Option<Conversation>) {
-    if provider == Provider::Claude {
+    if crate::updates::installing(provider) {
+        return;
+    }
+    if provider == Provider::Claude || provider.external() {
         return;
     }
     let kind = (provider, web);
@@ -62,13 +65,13 @@ pub fn warm(provider: Provider, web: bool, next: Option<Conversation>) {
         return;
     }
     pool.opening.push(kind);
-    let closed = pool.closed[provider as usize];
+    let closed = pool.closed[provider.slot()];
     drop(pool);
     thread::spawn(move || {
         let opened = Session::open(kind, Default::default());
         let mut pool = lock(&POOL);
         pool.opening.retain(|k| *k != kind);
-        let current = pool.closed[provider as usize] == closed;
+        let current = pool.closed[provider.slot()] == closed;
         drop(pool);
         if current && let Ok(session) = opened {
             session.keep()
@@ -83,7 +86,7 @@ pub fn close() {
 /// Ends one provider's idle clients, for signing out and updating. The others stay open.
 pub fn leave(provider: Provider) {
     let mut pool = lock(&POOL);
-    pool.closed[provider as usize] += 1;
+    pool.closed[provider.slot()] += 1;
     let ended: Vec<_> = pool
         .ready
         .extract_if(.., |s| s.kind.0 == provider)
@@ -99,6 +102,16 @@ pub(super) fn send(
     expected: Option<&Connected>,
     options: Options,
 ) -> Result<Output> {
+    // An OpenCode model can route to a different service. Never carry client state
+    // between these requests. Cue supplies the same recent chat as for Claude.
+    if provider.external() {
+        let selected = expected.context("Connect this provider first.")?;
+        if provider.port().is_some() {
+            return local::send(provider, shared, request, selected, options);
+        }
+        let rpc = selected.setup.start(provider, shared)?;
+        return external::open(rpc, provider)?.turn(request, expected, options);
+    }
     if provider == Provider::Claude {
         return claude::send(shared, request, expected, options);
     }
@@ -143,6 +156,7 @@ impl Session {
             Provider::Claude => bail!("Claude Code starts per request"),
             Provider::OpenAI => codex::open(rpc, web),
             Provider::Google => google::open(rpc, web, google::saved_personal_login),
+            _ => bail!("This client starts per request"),
         }
     }
     pub fn new(rpc: Rpc, kind: Kind, id: &str, server: tools::Server, catalog: Value) -> Self {
@@ -156,6 +170,9 @@ impl Session {
             seen: None,
             used: Instant::now(),
         }
+    }
+    pub fn provider(&self) -> Provider {
+        self.kind.0
     }
     /// True until the first message, which carries the instructions.
     pub fn is_new(&self) -> bool {
@@ -240,6 +257,7 @@ impl Session {
                 options,
                 google::saved_personal_login,
             ),
+            _ => external::turn(self, request, expected, options),
         }
     }
     /// The message to send, with the mix when it was attached. A continued conversation

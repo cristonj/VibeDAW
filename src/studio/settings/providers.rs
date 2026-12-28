@@ -1,6 +1,7 @@
 //! One card per provider: its version and updates, who is signed in, and how
 //! much of the plan is left.
 use super::*;
+mod catalog;
 use crate::panel::Standing;
 use crate::providers::{Provider, Report, ledger::Spent, report};
 use crate::updates::ClientUpdate;
@@ -27,17 +28,18 @@ impl Plan {
 }
 #[derive(Default)]
 pub(super) struct Asked {
-    plans: Arc<Mutex<[Plan; 3]>>,
-    at: [Option<Instant>; 3],
+    browser: catalog::Browser,
+    plans: Arc<Mutex<[Plan; Provider::COUNT]>>,
+    at: [Option<Instant>; Provider::COUNT],
     /// Waiting for a second click before signing a client out everywhere.
     leaving: Option<Provider>,
 }
 impl Asked {
     pub(super) fn report(&self, p: Provider) -> Option<Report> {
-        self.plans.lock().unwrap()[p as usize].report().cloned()
+        self.plans.lock().unwrap()[p.slot()].report().cloned()
     }
     pub(super) fn ask(&mut self, ctx: &Context, p: Provider) {
-        let i = p as usize;
+        let i = p.slot();
         if self.at[i].is_some_and(|t| t.elapsed() < FRESH) {
             return;
         }
@@ -57,8 +59,8 @@ impl Asked {
         });
     }
     fn forget(&mut self, p: Provider) {
-        self.at[p as usize] = None;
-        self.plans.lock().unwrap()[p as usize] = Plan::Unknown;
+        self.at[p.slot()] = None;
+        self.plans.lock().unwrap()[p.slot()] = Plan::Unknown;
     }
     pub(super) fn example(&mut self) {
         let now = time::OffsetDateTime::now_utc().unix_timestamp();
@@ -79,7 +81,7 @@ impl Asked {
                 })
                 .collect()
         });
-        *self.plans.lock().unwrap() = [
+        self.plans.lock().unwrap()[..3].clone_from_slice(&[
             Plan::Known(Report {
                 plan: Some("Plus".into()),
                 limits: limits(0.42, 0.18),
@@ -95,7 +97,7 @@ impl Asked {
                 limits: limits(0.79, 0.35),
                 ..Default::default()
             }),
-        ];
+        ]);
     }
 }
 
@@ -104,6 +106,10 @@ pub(super) fn short(p: Provider) -> &'static str {
         Provider::OpenAI => "Codex",
         Provider::Google => "Antigravity",
         Provider::Claude => "Claude Code",
+        Provider::OpenCode => "OpenCode",
+        Provider::Grok => "Grok",
+        Provider::Muse => "Muse Code",
+        _ => p.title(),
     }
 }
 /// "1.2M", easy to compare at a glance.
@@ -117,6 +123,13 @@ pub(super) fn count(n: u64) -> String {
     }
 }
 pub(super) fn turns(s: Spent) -> String {
+    if s.tokens() == 0 && s.turns > 0 {
+        return format!(
+            "{} message{} · Tokens unavailable",
+            s.turns,
+            if s.turns == 1 { "" } else { "s" }
+        );
+    }
     format!(
         "{} message{} · {} tokens",
         s.turns,
@@ -219,13 +232,13 @@ impl Studio {
         }
         for p in Provider::ALL {
             // Ask only where someone is signed in and wants Vibe to look.
-            if self.producer.account(p).standing == Standing::Connected {
+            if !p.external() && self.producer.account(p).standing == Standing::Connected {
                 self.book.providers.ask(ctx, p);
             }
         }
     }
     /// The tightest limit of each plan, as last read.
-    pub(crate) fn plans(&self) -> [Option<crate::panel::PlanLeft>; 3] {
+    pub(crate) fn plans(&self) -> [Option<crate::panel::PlanLeft>; Provider::COUNT] {
         Provider::ALL.map(|p| {
             let report = self.book.providers.report(p)?;
             let limit = report
@@ -240,7 +253,7 @@ impl Studio {
         })
     }
     /// Threads in any open song that a provider is answering.
-    fn working_on(&self, p: Provider) -> usize {
+    pub(in crate::studio) fn working_on(&self, p: Provider) -> usize {
         (0..self.project_count())
             .map(|i| self.project_at(i).1.working_on(p))
             .sum()
@@ -248,37 +261,53 @@ impl Studio {
     pub(super) fn providers_page(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.look_at_providers(&ctx);
-        let newer: Vec<_> = Provider::ALL
-            .into_iter()
-            .filter(|p| self.updates.newer_client(*p).is_some())
-            .collect();
+        if std::mem::take(&mut self.producer.add_provider) {
+            self.book.providers.browser.open();
+        }
+        if self.producer.providers_wanted.is_some() {
+            self.book.providers.browser = Default::default();
+        }
+        if self.book.providers.browsing() {
+            self.provider_catalog(ui);
+            return;
+        }
         ui.horizontal(|ui| {
             ui.label(title("Providers", 15.));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.ink_button("Add provider").clicked() {
+                    self.book.providers.browser.open();
+                }
                 if ui.ink_button("Refresh").clicked() {
-                    self.book.providers.at = [None; 3];
+                    self.book.providers.at = [None; Provider::COUNT];
                     self.updates.read_clients(&ctx);
                 }
-                let locked = newer.iter().any(|p| self.working_on(*p) > 0);
-                if newer.len() > 1
-                    && ui
-                        .add_enabled(!locked, InkButton::new("Update all"))
-                        .on_disabled_hover_text(BUSY)
-                        .clicked()
-                {
-                    for p in &newer {
-                        self.updates.update_client(&ctx, *p);
-                    }
-                }
+                self.update_all_button(ui);
             });
         });
         label(
             ui,
-            "Every provider you connect works at the same time. Pick a model where you type, and give each thread its own. Vibe uses each provider’s own app and never sees your password.",
+            "Choose a model in each Cue thread. Add a local server or connect another account.",
         );
         ui.add_space(4.);
+        let reveal = self.producer.providers_wanted.take();
         for p in Provider::ALL {
-            ui.push_id(p, |ui| self.provider_card(ui, p));
+            if p.external()
+                && !self.producer.configured(p)
+                && reveal != Some(p)
+                && self.producer.account(p).standing != Standing::Checking
+            {
+                continue;
+            }
+            let card = ui.push_id(p, |ui| {
+                if p.external() {
+                    self.external_card(ui, p)
+                } else {
+                    self.provider_card(ui, p)
+                }
+            });
+            if reveal == Some(p) {
+                card.response.scroll_to_me(Some(Align::Center));
+            }
             ui.add_space(4.);
         }
     }
@@ -286,7 +315,7 @@ impl Studio {
         let account = self.producer.account(p);
         let client = self.updates.client(p);
         let working = self.working_on(p);
-        let locked = working > 0;
+        let locked = working > 0 || crate::updates::installing(p);
         let missing = client == ClientUpdate::Missing;
         frame(Color32::from_white_alpha(9), 13, 10)
             .corner_radius(9.)
@@ -342,7 +371,7 @@ impl Studio {
                 if account.standing == Standing::Connected {
                     let asking = {
                         let plans = self.book.providers.plans.lock().unwrap();
-                        match &plans[p as usize] {
+                        match &plans[p.slot()] {
                             Plan::Failed(e) => Err(e.clone()),
                             Plan::Asking(None) => Ok(true),
                             _ => Ok(false),
@@ -374,7 +403,7 @@ impl Studio {
                     }
                 };
                 ui.horizontal(|ui| {
-                    self.client_button(ui, p, locked);
+                    self.client_status(ui, p);
                     if missing {
                         return;
                     }
@@ -482,14 +511,10 @@ impl Studio {
             );
         }
     }
-    /// Install, update or say that nothing is newer.
-    fn client_button(&mut self, ui: &mut Ui, p: Provider, locked: bool) {
-        let ctx = ui.ctx().clone();
+    /// Update all is shared with the Updates page. Cards show the current result.
+    fn client_status(&self, ui: &mut Ui, p: Provider) {
         let state = self.updates.client(p);
-        let quiet = |ui: &mut Ui, text: &str| {
-            ui.label(RichText::new(text).size(12.5).color(MINT));
-        };
-        let label = match &state {
+        let (msg, ink) = match &state {
             ClientUpdate::Unknown => {
                 ui.spinner();
                 return;
@@ -498,39 +523,26 @@ impl Studio {
                 ui.hyperlink_to(format!("Get {}", short(p)), p.install());
                 return;
             }
-            ClientUpdate::Updating(_) => {
-                ui.spinner();
-                ui.label(RichText::new("Updating…").size(12.5).color(DIM));
-                return;
-            }
-            ClientUpdate::Updated { version, changed } => {
-                let done = format!("Updated to {version}");
-                quiet(ui, if *changed { &done } else { "Up to date" });
-                return;
-            }
+            ClientUpdate::Updating(_) => ("Updating…".into(), DIM),
+            ClientUpdate::Updated {
+                version,
+                changed: true,
+            } => (format!("Updated to {version}"), MINT),
+            ClientUpdate::Updated { .. } => ("Checked".into(), DIM),
             ClientUpdate::Installed { latest, .. } => {
                 match (self.updates.newer_client(p), latest) {
-                    (Some(newer), _) => format!("Update to {newer}"),
-                    (None, Some(_)) => {
-                        quiet(ui, "Up to date");
-                        return;
-                    }
-                    (None, None) => "Check for update".into(),
+                    (Some(v), _) => (format!("{v} available"), MINT),
+                    (None, Some(_)) => ("Up to date".into(), MINT),
+                    _ => ("Included in Update all".into(), DIM),
                 }
             }
-            ClientUpdate::Failed(_) => "Try the update again".into(),
+            ClientUpdate::Failed(e) => {
+                ui.add(Label::new(RichText::new(e).size(12.).color(AMBER)).truncate())
+                    .on_hover_text(e);
+                return;
+            }
         };
-        if ui
-            .add_enabled(!locked, InkButton::new(label).leading(Icon::Update, MINT))
-            .on_disabled_hover_text(BUSY)
-            .clicked()
-        {
-            self.updates.update_client(&ctx, p);
-        }
-        if let ClientUpdate::Failed(error) = state {
-            ui.add(Label::new(RichText::new(&error).size(12.).color(AMBER)).truncate())
-                .on_hover_text(error);
-        }
+        ui.label(RichText::new(msg).size(12.5).color(ink));
     }
 }
 const BUSY: &str = "Cue is working. Try again when it finishes.";

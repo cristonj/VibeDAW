@@ -17,6 +17,8 @@ pub struct Spent {
     pub cached: u64,
     pub output: u64,
     pub seconds: u64,
+    /// Messages for which no token counts were returned.
+    pub unreported: u64,
 }
 impl Spent {
     pub fn tokens(&self) -> u64 {
@@ -28,6 +30,13 @@ impl Spent {
         self.cached += o.cached;
         self.output += o.output;
         self.seconds += o.seconds;
+        self.unreported += o.unreported;
+    }
+    fn normalize(&mut self) {
+        self.cached = self.cached.min(self.input);
+        if self.tokens() == 0 {
+            self.unreported = self.turns;
+        }
     }
     /// The part of a running total that is new. A total that fell started over.
     fn since(self, before: Self) -> Self {
@@ -116,20 +125,34 @@ fn merge(rows: &mut Vec<Row>, new: &Row) {
 }
 impl Ledger {
     fn read(path: &Path) -> Self {
-        fs::read(path)
+        let mut ledger: Self = fs::read(path)
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        for row in ledger.days.values_mut().flatten() {
+            row.spent.normalize();
+        }
+        ledger
     }
     /// Everything counted so far.
     pub fn load() -> Self {
         path().map_or_else(Self::default, |p| Self::read(&p))
     }
-    pub(crate) fn add(&mut self, day: Date, row: Row) {
+    pub(crate) fn add(&mut self, day: Date, mut row: Row) {
+        row.spent.normalize();
         merge(self.days.entry(day.to_string()).or_default(), &row);
         while self.days.len() > DAYS {
             self.days.pop_first();
         }
+    }
+    pub fn days(&self, from: Date, today: Date) -> impl Iterator<Item = (Date, &[Row])> {
+        self.days
+            .range(from.to_string()..=today.to_string())
+            .filter_map(|(day, rows)| {
+                let date =
+                    Date::parse(day, &time::format_description::well_known::Iso8601::DATE).ok()?;
+                Some((date, rows.as_slice()))
+            })
     }
     /// The first day anything was counted.
     pub fn since(&self) -> Option<&str> {
@@ -181,6 +204,7 @@ pub(crate) static SPENT: Mutex<Spent> = Mutex::new(Spent {
     cached: 0,
     output: 0,
     seconds: 0,
+    unreported: 0,
 });
 /// Adds one finished turn. Counting must never get in the way of a reply.
 pub(super) fn note(provider: Provider, model: &str, spent: Spent) {

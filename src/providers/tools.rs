@@ -238,7 +238,7 @@ fn answer(message: &Value, desk: &Desk) -> Option<Value> {
     }
 }
 
-/// True when an Antigravity permission request is for one of Vibe's own tools. Everything else,
+/// True when an ACP permission request is for one of Vibe's own tools. Everything else,
 /// including a command that merely mentions Vibe, is declined.
 pub(super) fn ours(params: &Value) -> bool {
     const TOOLS: [&str; 7] = [
@@ -246,7 +246,8 @@ pub(super) fn ours(params: &Value) -> bool {
     ];
     let call = &params["toolCall"];
     let input = &call["rawInput"];
-    if input["CommandLine"].is_string() {
+    if call["kind"] == "execute" || input["CommandLine"].is_string() || input["command"].is_string()
+    {
         return false;
     }
     let title = call["title"].as_str().unwrap_or_default().trim();
@@ -256,6 +257,8 @@ pub(super) fn ours(params: &Value) -> bool {
     }
     title
         .strip_prefix("Run mcp_vibe_")
+        .or_else(|| title.strip_prefix("mcp__vibe__"))
+        .or_else(|| title.strip_prefix("vibe_"))
         .is_some_and(|tool| TOOLS.contains(&tool))
 }
 /// Allows one call, never a standing permission.
@@ -383,12 +386,16 @@ pub(super) mod tests {
     fn only_vibes_own_tools_are_approved_and_only_once() {
         let ask = |title: &str, input: Value| json!({"toolCall":{"title":title,"rawInput":input}});
         assert!(ours(&ask("Run mcp_vibe_edit?", json!({}))));
+        assert!(ours(&ask("mcp__vibe__inspect", json!({}))));
+        assert!(ours(&ask("vibe_edit", json!({}))));
         assert!(ours(&ask(
             "MCP Tool inspect",
             json!({"ServerName":"vibe","ToolName":"inspect"})
         )));
         for (title, input) in [
             ("Run mcp_other_edit?", json!({})),
+            ("mcp__other__edit", json!({})),
+            ("vibe_edit", json!({"command":"other"})),
             ("Run mcp_vibe_shell?", json!({})),
             ("Run mcp_vibe_edit?", json!({"CommandLine":"rm"})),
             (

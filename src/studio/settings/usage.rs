@@ -1,7 +1,7 @@
 //! Everything Vibe used with every provider, added up on this computer.
 use super::providers::{count, short, turns};
 use super::*;
-use crate::panel::Standing;
+use crate::panel::{Producer, Standing};
 use crate::providers::{
     Provider,
     ledger::{Ledger, Row, Spent},
@@ -9,15 +9,75 @@ use crate::providers::{
 use time::Date;
 
 const SPANS: [(u16, &str); 3] = [(7, "7 days"), (30, "30 days"), (0, "All time")];
-/// Bars drawn for all time.
-const MOST: u16 = 90;
-
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Metric {
+    #[default]
+    Tokens,
+    Cost,
+    Messages,
+    Time,
+}
+#[derive(Clone, Copy, Default)]
+struct Total {
+    spent: Spent,
+    priced: u64,
+    usd: f64,
+}
+impl Total {
+    fn add(&mut self, s: Spent, rate: Option<[f64; 3]>) {
+        self.spent.add(s);
+        if let Some([input, cached, output]) = rate {
+            self.priced += s.tokens();
+            self.usd += (input * s.input.saturating_sub(s.cached) as f64
+                + cached * s.cached as f64
+                + output * s.output as f64)
+                / 1e6;
+        }
+    }
+    fn value(self, metric: Metric) -> f64 {
+        match metric {
+            Metric::Tokens => self.spent.tokens() as f64,
+            Metric::Cost => self.usd,
+            Metric::Time => self.spent.seconds as f64,
+            Metric::Messages => self.spent.turns as f64,
+        }
+    }
+    fn display(self, metric: Metric) -> String {
+        if metric == Metric::Cost && self.priced == 0
+            || metric == Metric::Tokens && self.spent.tokens() == 0
+        {
+            return "—".to_string();
+        }
+        metric.format(self.value(metric))
+    }
+}
+impl Metric {
+    fn format(self, n: f64) -> String {
+        match self {
+            Self::Cost if n > 0. && n < 0.01 => "<$0.01".into(),
+            Self::Cost if n >= 1000. => format!("$ {}", count(n.round() as u64)),
+            Self::Cost => format!("${n:.2}"),
+            Self::Time => time_spent(n.round() as u64),
+            _ => count(n.round() as u64),
+        }
+    }
+}
+struct EditRate {
+    provider: Provider,
+    id: String,
+    rates: [f64; 3],
+}
 #[derive(Default)]
 pub(super) struct Counted {
     ledger: Ledger,
     read: Option<Instant>,
     /// Index into `SPANS`.
     span: usize,
+    metric: Metric,
+    provider: Option<Provider>,
+    daily: bool,
+    editor: Option<EditRate>,
+    page: usize,
 }
 impl Counted {
     fn read(&mut self) {
@@ -55,6 +115,7 @@ impl Counted {
                     cached: n * 47_000,
                     output: n * 2_100,
                     seconds: n * 74,
+                    ..Default::default()
                 };
                 self.ledger.add(
                     today - time::Duration::days(29 - i as i64),
@@ -68,12 +129,16 @@ impl Counted {
         }
     }
 }
-/// One hue each, told apart with any color vision.
+/// The legend also names each series.
 fn hue(p: Provider) -> Color32 {
     match p {
         Provider::OpenAI => Color32::from_rgb(57, 135, 229),
         Provider::Google => Color32::from_rgb(210, 112, 31),
         Provider::Claude => VIOLET,
+        Provider::OpenCode => MINT,
+        Provider::Grok => Color32::from_rgb(138, 171, 196),
+        Provider::Muse => PINK,
+        _ => ecolor::Hsva::new((p.slot() as f32 * 0.618034).fract(), 0.52, 0.87, 1.).into(),
     }
 }
 fn time_spent(seconds: u64) -> String {
@@ -83,17 +148,52 @@ fn time_spent(seconds: u64) -> String {
         _ => format!("{:.1} h", seconds as f64 / 3600.),
     }
 }
-fn tile(ui: &mut Ui, width: f32, value: &str, name: &str, note: &str) {
-    let (r, hit) = ui.allocate_exact_size(vec2(width, 58.), Sense::hover());
+fn tile(ui: &mut Ui, width: f32, value: &str, name: &str, selected: Option<bool>) -> Response {
+    let (r, hit) = ui.allocate_exact_size(
+        vec2(width, 56.),
+        if selected.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
     let p = ui.painter();
-    p.rect_filled(r, 8., Color32::from_white_alpha(11));
-    let at = r.left_top() + vec2(12., 21.);
-    let g = p.layout_no_wrap(value.into(), bold(19.), FG);
+    let active = selected == Some(true);
+    p.rect_filled(
+        r,
+        7.,
+        if active {
+            MINT.gamma_multiply(0.13)
+        } else if selected.is_some() && hit.hovered() {
+            Color32::from_white_alpha(22)
+        } else {
+            Color32::from_white_alpha(11)
+        },
+    );
+    if active {
+        p.rect_stroke(
+            r,
+            7.,
+            Stroke::new(1_f32, MINT.gamma_multiply(0.65)),
+            StrokeKind::Inside,
+        );
+    }
+    let at = r.left_top() + vec2(9., 20.);
+    let g = p.layout_no_wrap(value.into(), bold(if width < 99. { 16. } else { 18. }), FG);
     p.galley(ink_origin(&g, at, Align::Min), g, FG);
-    let below = r.left_top() + vec2(12., 43.);
-    text(p, below, Align2::LEFT_CENTER, name, 12., DIM);
-    if !note.is_empty() {
-        hit.on_hover_text(note);
+    let below = r.left_top() + vec2(9., 41.);
+    text(
+        p,
+        below,
+        Align2::LEFT_CENTER,
+        name,
+        12.,
+        if active { MINT } else { DIM },
+    );
+    if selected.is_some() {
+        hit.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        hit
     }
 }
 fn day_name(d: Date) -> String {
@@ -103,7 +203,9 @@ fn day_name(d: Date) -> String {
 impl Studio {
     pub(super) fn spent_today(&mut self, p: Provider) -> Spent {
         if self.capture.is_some() || cfg!(test) {
-            self.book.usage.example();
+            if self.book.usage.read.is_none() {
+                self.book.usage.example();
+            }
         } else {
             self.book.usage.read();
         }
@@ -128,6 +230,8 @@ impl Studio {
                 for (i, (_, name)) in SPANS.iter().enumerate().rev() {
                     if tab(ui, name, book.span == i).clicked() {
                         book.span = i;
+                        book.page = 0;
+                        book.editor = None;
                     }
                 }
             });
@@ -135,59 +239,7 @@ impl Studio {
         let Some(today) = crate::clock::today() else {
             return;
         };
-        let days = SPANS[book.span].0;
-        let from = (days > 0).then(|| today - time::Duration::days(i64::from(days) - 1));
-        let rows = book.ledger.rows(from);
-        if rows.is_empty() {
-            ui.add_space(6.);
-            label(
-                ui,
-                if book.ledger.since().is_some() {
-                    "Nothing in this time. Look further back above."
-                } else {
-                    "Nothing yet. Counting starts with your next message to Cue."
-                },
-            );
-        } else {
-            let mut sum = Spent::default();
-            rows.iter().for_each(|r| sum.add(r.spent));
-            ui.add_space(2.);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 8.;
-                let w = (ui.available_width() - 24.) / 4.;
-                let again = sum.cached as f64 / sum.input.max(1) as f64 * 100.;
-                tile(ui, w, &sum.turns.to_string(), "Messages", "");
-                tile(
-                    ui,
-                    w,
-                    &count(sum.tokens()),
-                    "Tokens",
-                    &format!("{} read, {} written", count(sum.input), count(sum.output)),
-                );
-                tile(
-                    ui,
-                    w,
-                    &format!("{again:.0}%"),
-                    "Reused",
-                    "Read from the provider’s cache, which counts far less against most plans.",
-                );
-                tile(ui, w, &time_spent(sum.seconds), "Time working", "");
-            });
-            let shown = if days > 0 {
-                days
-            } else {
-                // All time, as far back as there is something to draw.
-                let first = book.ledger.since().and_then(|s| {
-                    Date::parse(s, &time::format_description::well_known::Iso8601::DATE).ok()
-                });
-                let age = first.map_or(0, |d| (today - d).whole_days() + 1);
-                age.clamp(7, i64::from(MOST)) as u16
-            };
-            ui.add_space(6.);
-            bars(ui, &book.ledger, today, shown);
-            ui.add_space(8.);
-            table(ui, &rows);
-        }
+        book.dashboard(ui, &mut self.producer, today);
 
         // Codex also tells what the whole account used, outside Vibe too.
         if let Some(r) = self.book.providers.report(Provider::OpenAI)
@@ -203,11 +255,11 @@ impl Studio {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.;
                 let w = (ui.available_width() - 24.) / 4.;
-                tile(ui, w, &count(within(1)), "Tokens today", "");
-                tile(ui, w, &count(within(7)), "7 days", "");
-                tile(ui, w, &count(within(30)), "30 days", "");
+                tile(ui, w, &count(within(1)), "Tokens today", None);
+                tile(ui, w, &count(within(7)), "7 days", None);
+                tile(ui, w, &count(within(30)), "30 days", None);
                 if let Some(all) = r.lifetime {
-                    tile(ui, w, &count(all), "All time", "");
+                    tile(ui, w, &count(all), "All time", None);
                 }
             });
         }
@@ -219,19 +271,389 @@ impl Studio {
     }
 }
 
-/// Tokens per day, one color per provider.
-fn bars(ui: &mut Ui, ledger: &Ledger, today: Date, days: u16) {
-    let n = usize::from(days);
-    let date = |i: usize| today - time::Duration::days((n - 1 - i) as i64);
-    let stacks: Vec<[Spent; 3]> = (0..n)
-        .map(|i| Provider::ALL.map(|p| ledger.on(date(i), p)))
-        .collect();
-    let total = |s: &[Spent; 3]| s.iter().map(Spent::tokens).sum::<u64>();
-    let most = stacks.iter().map(total).max().unwrap_or(0).max(1);
-    let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 138.), Sense::hover());
-    let plot = Rect::from_min_max(rect.min + vec2(44., 8.), rect.max - vec2(2., 20.));
+fn name(producer: &Producer, p: Provider) -> String {
+    if p.custom() {
+        producer.provider_name(p)
+    } else {
+        short(p).into()
+    }
+}
+/// Keep each swatch and its label together when the legend wraps.
+fn legend(ui: &mut Ui, provider: Provider, name: &str, caption: &str, active: bool) -> Response {
+    let ink = if active { FG } else { DIM };
+    let g = ui.painter().layout_no_wrap(caption.into(), bold(12.5), ink);
+    let (r, hit) = ui.allocate_exact_size(vec2(g.size().x + 27., 27.), Sense::click());
     let p = ui.painter();
-    for (share, value) in [(0., 0), (0.5, most / 2), (1., most)] {
+    if active || hit.hovered() {
+        p.rect_filled(
+            r,
+            5.,
+            Color32::from_white_alpha(if active { 28 } else { 12 }),
+        );
+    }
+    p.circle_filled(pos2(r.left() + 10., r.center().y), 4., hue(provider));
+    p.galley(
+        ink_origin(&g, pos2(r.left() + 20., r.center().y), Align::Min),
+        g,
+        ink,
+    );
+    hit.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, active, name));
+    hit.on_hover_cursor(CursorIcon::PointingHand)
+}
+const PAGE: usize = 8;
+impl Counted {
+    fn dashboard(&mut self, ui: &mut Ui, producer: &mut Producer, today: Date) {
+        let days = SPANS[self.span].0;
+        let from = if days == 0 {
+            self.ledger
+                .since()
+                .and_then(|s| {
+                    Date::parse(s, &time::format_description::well_known::Iso8601::DATE).ok()
+                })
+                .unwrap_or(today)
+                .min(today - time::Duration::days(6))
+        } else {
+            today - time::Duration::days(i64::from(days) - 1)
+        };
+        let mut rows = self.ledger.rows(Some(from));
+        if rows.is_empty() {
+            label(
+                ui,
+                if self.ledger.since().is_some() {
+                    "No messages in this period. Try a longer range."
+                } else {
+                    "Usage starts with your next message to Cue."
+                },
+            );
+            return;
+        }
+        let mut totals = [Total::default(); Provider::COUNT];
+        for row in &rows {
+            totals[row.provider.slot()].add(row.spent, producer.rate(row.provider, &row.model));
+        }
+        if self
+            .provider
+            .is_some_and(|p| totals[p.slot()].spent.turns == 0)
+        {
+            self.provider = None;
+        }
+        rows.retain(|r| self.provider.is_none_or(|p| p == r.provider));
+        let mut sum = Total::default();
+        for row in &rows {
+            sum.add(row.spent, producer.rate(row.provider, &row.model));
+        }
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.;
+            let width = (ui.available_width() - 18.) / 4.;
+            for (metric, caption, note) in [
+                (
+                    Metric::Tokens,
+                    "Tokens",
+                    "Input including cache hits, plus output",
+                ),
+                (
+                    Metric::Cost,
+                    "Est. cost",
+                    "USD estimate based on rates you set for each model",
+                ),
+                (Metric::Messages, "Messages", "Requests sent to Cue"),
+                (Metric::Time, "Working", "Time providers spent on requests"),
+            ] {
+                let v = sum.display(metric);
+                let hit = tile(ui, width, &v, caption, Some(self.metric == metric));
+                hit.widget_info(|| {
+                    WidgetInfo::selected(WidgetType::Button, true, self.metric == metric, caption)
+                });
+                if hit.on_hover_text(note).clicked() {
+                    self.metric = metric;
+                    self.page = 0;
+                }
+            }
+        });
+        let mut by_day = Vec::new();
+        for (date, day) in self.ledger.days(from, today) {
+            let mut by_provider = [Total::default(); Provider::COUNT];
+            let mut total = Total::default();
+            for r in day
+                .iter()
+                .filter(|r| self.provider.is_none_or(|p| p == r.provider))
+            {
+                let price = producer.rate(r.provider, &r.model);
+                by_provider[r.provider.slot()].add(r.spent, price);
+                total.add(r.spent, price);
+            }
+            if total.spent.turns > 0 {
+                by_day.push((date, total, by_provider));
+            }
+        }
+        let s = sum.spent;
+        if self.metric == Metric::Cost && sum.priced == 0 {
+            label(
+                ui,
+                "Select a model below and enter its USD rates to estimate cost. Models without rates are excluded.",
+            );
+        } else if self.metric == Metric::Tokens && s.tokens() == 0 {
+            label(
+                ui,
+                "No token counts reported. Choose Messages or Working to see activity.",
+            );
+        } else {
+            bars(ui, producer, &by_day, from, today, self.metric);
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6., 4.);
+            let mut filter = self.provider;
+            if tab(ui, "All", filter.is_none()).clicked() {
+                filter = None;
+            }
+            for p in Provider::ALL {
+                let t = totals[p.slot()];
+                if t.spent.turns == 0 {
+                    continue;
+                }
+                let n = name(producer, p);
+                let small = if n.chars().count() > 19 {
+                    format!("{}…", n.chars().take(18).collect::<String>())
+                } else {
+                    n.clone()
+                };
+                let value = t.display(self.metric);
+                let caption = format!("{small}  {value}");
+                if legend(ui, p, &n, &caption, filter == Some(p))
+                    .on_hover_text(format!("{n}  ·  {}", turns(t.spent)))
+                    .clicked()
+                {
+                    filter = if filter == Some(p) { None } else { Some(p) };
+                }
+            }
+            if self.provider != filter {
+                self.provider = filter;
+                self.page = 0;
+                self.editor = None;
+            }
+        });
+        if s.unreported > 0 {
+            label(
+                ui,
+                &format!(
+                    "Token counts available for {} of {} messages.",
+                    s.turns.saturating_sub(s.unreported),
+                    s.turns
+                ),
+            );
+        }
+        if s.tokens() > 0 {
+            token_mix(ui, s);
+        }
+        if sum.priced > 0 {
+            label(
+                ui,
+                &format!(
+                    "Estimated at your current USD rates for {:.1}% of reported tokens. Your bill may differ.",
+                    100. * sum.priced as f64 / s.tokens() as f64
+                ),
+            );
+        }
+        ui.horizontal(|ui| {
+            for (daily, label) in [(false, "Models"), (true, "Days")] {
+                if tab(ui, label, self.daily == daily).clicked() {
+                    self.daily = daily;
+                    self.editor = None;
+                    self.page = 0;
+                }
+            }
+            let n = if self.daily { by_day.len() } else { rows.len() };
+            let pages = n.div_ceil(PAGE).max(1);
+            self.page = self.page.min(pages - 1);
+            if pages > 1 {
+                if ui
+                    .add_enabled(self.page > 0, InkButton::new("Prev"))
+                    .clicked()
+                {
+                    self.page -= 1;
+                }
+                ui.label(format!("{} / {pages}", self.page + 1));
+                if ui
+                    .add_enabled(self.page + 1 < pages, InkButton::new("Next"))
+                    .clicked()
+                {
+                    self.page += 1;
+                }
+            } else if !self.daily {
+                ui.label(
+                    RichText::new("Select a model to set rates")
+                        .size(12.)
+                        .color(DIM),
+                );
+            }
+        });
+        if let Some(editor) = &mut self.editor
+            && editor.show(ui, producer)
+        {
+            self.editor = None;
+        }
+        let start = self.page * PAGE;
+        let row_total = |r: &Row| {
+            let mut t = Total::default();
+            t.add(r.spent, producer.rate(r.provider, &r.model));
+            t
+        };
+        if self.daily {
+            table_row(ui, "Date", "", None, None);
+            for (day, total, _) in by_day.iter().rev().skip(start).take(PAGE) {
+                table_row(ui, &day.to_string(), "", None, Some(*total));
+            }
+        } else {
+            table_row(ui, "Model", "", None, None);
+            rows.sort_by_cached_key(|r| {
+                std::cmp::Reverse(row_total(r).value(self.metric).to_bits())
+            });
+            for row in rows.iter().skip(start).take(PAGE) {
+                let p = row.provider;
+                let model = if row.model.is_empty() {
+                    "Default".into()
+                } else {
+                    crate::panel::model_name(&row.model)
+                };
+                let origin = name(producer, p);
+                if table_row(ui, &model, &origin, Some(p), Some(row_total(row)))
+                    .on_hover_text(format!(
+                        "{origin}  ·  {}\nEdit USD rates for this model",
+                        row.model
+                    ))
+                    .clicked()
+                {
+                    self.editor = Some(EditRate {
+                        provider: p,
+                        id: row.model.clone(),
+                        rates: producer.rate(p, &row.model).unwrap_or_default(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl EditRate {
+    fn show(&mut self, ui: &mut Ui, producer: &mut Producer) -> bool {
+        let mut close = false;
+        frame(Color32::from_white_alpha(10), 10, 8)
+            .corner_radius(6.)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add(
+                    Label::new(title(
+                        &format!("{}  ·  {}", name(producer, self.provider), self.id),
+                        13.,
+                    ))
+                    .truncate(),
+                );
+                label(
+                    ui,
+                    "USD per million tokens. Applies to all dates for this model.",
+                );
+                ui.horizontal_wrapped(|ui| {
+                    for (heading, rate) in ["Input", "Cached", "Output"]
+                        .into_iter()
+                        .zip(&mut self.rates)
+                    {
+                        ui.label(RichText::new(heading).color(DIM).size(12.));
+                        ui.add(
+                            DragValue::new(rate)
+                                .range(0.0..=1_000_000.)
+                                .speed(0.01)
+                                .max_decimals(6)
+                                .prefix("$"),
+                        );
+                    }
+                });
+                ui.horizontal(|ui| {
+                    if ui.ink_button("Save rates").clicked() {
+                        producer.set_rate(self.provider, &self.id, Some(self.rates));
+                        close = true;
+                    }
+                    if ui.ink_button("Cancel").clicked() {
+                        close = true;
+                    }
+                    if producer.rate(self.provider, &self.id).is_some()
+                        && ui.ink_button("Clear").clicked()
+                    {
+                        producer.set_rate(self.provider, &self.id, None);
+                        close = true;
+                    }
+                });
+            });
+        close
+    }
+}
+fn token_mix(ui: &mut Ui, s: Spent) {
+    let parts = [
+        (
+            "Input",
+            s.input.saturating_sub(s.cached),
+            Color32::from_rgb(100, 164, 240),
+        ),
+        ("Cached", s.cached, MINT),
+        ("Output", s.output, VIOLET),
+    ];
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.), Sense::hover());
+    let mut x = r.left();
+    let p = ui.painter();
+    for (i, (label, n, color)) in parts.into_iter().enumerate() {
+        let end = x + r.width() * (n as f64 / s.tokens() as f64) as f32;
+        if end > x + 1. {
+            p.rect_filled(
+                Rect::from_min_max(pos2(x, r.top() + 2.), pos2(end - 1., r.top() + 7.)),
+                1.,
+                color,
+            );
+        }
+        x = end;
+        let at = r.left_top() + vec2(i as f32 * r.width() / 3., 21.);
+        p.circle_filled(at + vec2(4., 0.), 3., color);
+        let caption = if i == 1 && r.width() >= 470. && s.input > 0 {
+            format!(
+                "{label}  {}  ({:.0}%)",
+                count(n),
+                100. * n as f64 / s.input as f64
+            )
+        } else {
+            format!("{label}  {}", count(n))
+        };
+        text(
+            p,
+            at + vec2(12., 0.),
+            Align2::LEFT_CENTER,
+            caption,
+            12.,
+            DIM,
+        );
+    }
+}
+type Daily = (Date, Total, [Total; Provider::COUNT]);
+/// Keep the entire history visible. Group neighboring days as the plot narrows.
+fn bars(ui: &mut Ui, producer: &Producer, days: &[Daily], from: Date, today: Date, metric: Metric) {
+    let len = (today - from).whole_days() as usize + 1;
+    let capacity = ((ui.available_width() - 52.) / 5.).max(7.) as usize;
+    let step_days = len.div_ceil(capacity);
+    let n = len.div_ceil(step_days);
+    let date = |i: usize| from + time::Duration::days((i * step_days) as i64);
+    let mut stacks = vec![[0.; Provider::COUNT]; n];
+    for (day, _, amounts) in days {
+        let group = (*day - from).whole_days() as usize / step_days;
+        for (slot, t) in stacks[group].iter_mut().zip(amounts) {
+            *slot += t.value(metric);
+        }
+    }
+    let most = stacks
+        .iter()
+        .map(|s| s.iter().sum::<f64>())
+        .fold(0., f64::max)
+        .max(f64::EPSILON);
+    let (rect, hit) = ui.allocate_exact_size(vec2(ui.available_width(), 132.), Sense::hover());
+    let plot = Rect::from_min_max(rect.min + vec2(53., 8.), rect.max - vec2(2., 20.));
+    let p = ui.painter();
+    for (share, value) in [(0., 0.), (0.5, most / 2.), (1., most)] {
         let y = lerp(plot.bottom()..=plot.top(), share);
         p.hline(
             plot.x_range(),
@@ -239,7 +661,7 @@ fn bars(ui: &mut Ui, ledger: &Ledger, today: Date, days: u16) {
             Stroke::new(1_f32, Color32::from_white_alpha(18)),
         );
         let at = pos2(plot.left() - 7., y);
-        text(p, at, Align2::RIGHT_CENTER, count(value), 11., DIM);
+        text(p, at, Align2::RIGHT_CENTER, metric.format(value), 11., DIM);
     }
     let step = plot.width() / n as f32;
     let width = (step * 0.7).clamp(2., 24.);
@@ -256,7 +678,7 @@ fn bars(ui: &mut Ui, ledger: &Ledger, today: Date, days: u16) {
         let x = plot.left() + step * (i as f32 + 0.5);
         let mut y = plot.bottom();
         for (provider, spent) in Provider::ALL.into_iter().zip(stack) {
-            let h = plot.height() * spent.tokens() as f32 / most as f32;
+            let h = plot.height() * (*spent / most) as f32;
             if h < 0.5 {
                 continue;
             }
@@ -285,20 +707,26 @@ fn bars(ui: &mut Ui, ledger: &Ledger, today: Date, days: u16) {
     }
     if let Some(i) = near {
         hit.on_hover_ui_at_pointer(|ui| {
-            ui.label(title(day_name(date(i)), 13.));
+            let last = (date(i) + time::Duration::days(step_days as i64 - 1)).min(today);
+            let range = if date(i) == last {
+                date(i).to_string()
+            } else {
+                format!("{} – {last}", date(i))
+            };
+            ui.label(title(&range, 13.));
             let mut none = true;
-            for (provider, spent) in Provider::ALL.into_iter().zip(stacks[i]) {
-                if spent.turns > 0 {
+            for (provider, value) in Provider::ALL.into_iter().zip(stacks[i]) {
+                if value > 0. {
                     none = false;
                     key(
                         ui,
                         provider,
-                        &format!("{}   {}", short(provider), turns(spent)),
+                        &format!("{}    {}", name(producer, provider), metric.format(value)),
                     );
                 }
             }
             if none {
-                label(ui, "Nothing sent");
+                label(ui, "No recorded usage for this metric");
             }
         });
     }
@@ -312,63 +740,87 @@ fn key(ui: &mut Ui, provider: Provider, name: &str) {
         ui.label(RichText::new(name).size(12.5));
     });
 }
-fn table(ui: &mut Ui, rows: &[Row]) {
+
+fn table_row(
+    ui: &mut Ui,
+    name: &str,
+    note: &str,
+    provider: Option<Provider>,
+    total: Option<Total>,
+) -> Response {
     let width = ui.available_width();
-    let columns = [0.60, 0.76, 0.90, 1.].map(|x| x * width);
-    let mut draw = |cells: [String; 5], provider: Option<Provider>| {
-        let (r, _) = ui.allocate_exact_size(vec2(width, 25.), Sense::hover());
-        let p = ui.painter();
-        let ink = if provider.is_some() { FG } else { DIM };
-        let mut left = r.left();
-        if let Some(provider) = provider {
-            let mark = Rect::from_center_size(pos2(left + 5., r.center().y), vec2(9., 9.));
-            p.rect_filled(mark, 2., hue(provider));
-            left += 18.;
-        }
-        let [name, note, rest @ ..] = cells;
-        let mut job = text::LayoutJob::default();
-        let format = |color| TextFormat::simple(FontId::proportional(12.5), color);
-        job.append(&name, 0., format(ink));
-        job.append(&note, 8., format(DIM));
-        job.wrap = text::TextWrapping::truncate_at_width(columns[0] - 90.);
-        let g = p.layout_job(job);
-        p.galley(pos2(left, r.center().y - g.size().y / 2.), g, ink);
-        for (x, cell) in columns[1..].iter().zip(rest) {
-            let at = pos2(r.left() + x, r.center().y);
-            p.text(
-                at,
-                Align2::RIGHT_CENTER,
-                cell,
-                FontId::proportional(12.5),
-                ink,
-            );
-        }
-        line(
-            p,
-            r.left_bottom(),
-            r.right_bottom(),
-            Color32::from_white_alpha(16),
-        );
-    };
-    draw(
-        ["Model", "", "Messages", "Tokens", "Time"].map(String::from),
-        None,
-    );
-    for r in rows.iter().take(12) {
-        let model = if r.model.is_empty() {
-            "Provider’s default".into()
+    let columns = [width - 228., width - 169., width - 115., width - 55., width];
+    let (r, hit) = ui.allocate_exact_size(
+        vec2(width, 25.),
+        if provider.is_some() {
+            Sense::click()
         } else {
-            crate::panel::model_name(&r.model)
-        };
-        draw(
-            [
-                model,
-                short(r.provider).into(),
-                r.spent.turns.to_string(),
-                count(r.spent.tokens()),
-                time_spent(r.spent.seconds),
-            ],
-            Some(r.provider),
+            Sense::hover()
+        },
+    );
+    let p = ui.painter();
+    let ink = if total.is_some() { FG } else { DIM };
+    if provider.is_some() && hit.hovered() {
+        p.rect_filled(r, 3., Color32::from_white_alpha(12));
+    }
+    let rest = if let Some(t) = total {
+        [Metric::Messages, Metric::Tokens, Metric::Cost, Metric::Time].map(|m| t.display(m))
+    } else {
+        ["Msgs", "Tokens", "Est. USD", "Time"].map(String::from)
+    };
+    let mut left = r.left();
+    if let Some(provider) = provider {
+        let mark = Rect::from_center_size(pos2(left + 5., r.center().y), vec2(9., 9.));
+        p.rect_filled(mark, 2., hue(provider));
+        left += 18.;
+    }
+    let mut job = text::LayoutJob::default();
+    let format = |color| TextFormat::simple(FontId::proportional(12.5), color);
+    job.append(name, 0., format(ink));
+    job.append(note, 8., format(DIM));
+    job.wrap = text::TextWrapping::truncate_at_width((columns[0] - 18.).max(45.));
+    let g = p.layout_job(job);
+    p.galley(pos2(left, r.center().y - g.size().y / 2.), g, ink);
+    for (x, cell) in columns[1..].iter().zip(rest) {
+        let at = pos2(r.left() + x, r.center().y);
+        p.text(
+            at,
+            Align2::RIGHT_CENTER,
+            cell,
+            FontId::proportional(12.5),
+            ink,
         );
     }
+    line(
+        p,
+        r.left_bottom(),
+        r.right_bottom(),
+        Color32::from_white_alpha(16),
+    );
+
+    if provider.is_some() {
+        hit.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Button, true, format!("Set rates for {name}"))
+        });
+        hit.on_hover_cursor(CursorIcon::PointingHand)
+    } else {
+        hit
+    }
+}
+#[test]
+fn estimates_count_cached_input_once_and_exclude_unpriced_models() {
+    let mut sum = Total::default();
+    let s = Spent {
+        turns: 1,
+        input: 1_000_000,
+        cached: 400_000,
+        output: 100_000,
+        ..Default::default()
+    };
+    sum.add(s, None);
+    assert_eq!(sum.display(Metric::Cost), "—");
+    sum.add(s, Some([2., 0.5, 10.]));
+    assert_eq!(sum.display(Metric::Cost), "$2.40");
+    assert_eq!(sum.priced, 1_100_000);
+    assert_eq!(sum.spent.tokens(), 2_200_000);
 }

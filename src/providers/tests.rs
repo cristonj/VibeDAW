@@ -129,7 +129,15 @@ fn scripted_client() {
                 turns += 1;
                 let mut vibe = tools::tests::Peer::from_config(&tools);
                 let answer = use_tools(&case, &mut vibe);
-                if case.starts_with("google") {
+                if case.starts_with("external-") || case.starts_with("google") {
+                    if case.starts_with("external-") {
+                        let text = params["prompt"][0]["text"].as_str().unwrap();
+                        assert!(text.contains("Musician and session data"));
+                        assert_eq!(params["prompt"].as_array().unwrap().len(), 1);
+                        if !case.contains("muse") {
+                            assert_eq!(model, "second/test");
+                        }
+                    }
                     assert_eq!(params["sessionId"], "demo");
                     for update in [
                         json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reading the verse"}}),
@@ -251,6 +259,34 @@ fn scripted_client() {
                 "{}",
                 json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Authentication required"}})
             ),
+            "session/new" if case.starts_with("external-legacy") => {
+                tools = params["mcpServers"][0].clone();
+                model = "first/test".into();
+                reply(
+                    json!({"sessionId":"demo","models":{"currentModelId":model,"availableModels":[
+                    {"modelId":"first/test"},{"modelId":"second/test"},{"modelId":"second/test"}]}}),
+                )
+            }
+            "session/set_model" if case.starts_with("external-legacy") => {
+                assert_eq!(params["modelId"], "second/test");
+                model = "second/test".into();
+                reply(json!({}))
+            }
+            "session/new" if case.starts_with("external-") => {
+                tools = params["mcpServers"][0].clone();
+                assert_eq!(tools.is_null(), !case.contains("tools"));
+                model = "first/test".into();
+                reply(json!({"sessionId":"demo", "configOptions":external_options(&case,&model)}))
+            }
+            "session/set_config_option" if case.starts_with("external-") => {
+                assert_eq!(params["configId"], "model");
+                let value = &params["value"];
+                assert_eq!(value, "second/test");
+                if !case.contains("stale") {
+                    model = value.as_str().unwrap().into();
+                }
+                reply(json!({"configOptions":external_options(&case,&model)}))
+            }
             "session/new" => {
                 assert_eq!(authenticated, case.starts_with("google-connect"));
                 tools = params["mcpServers"][0].clone();
@@ -354,6 +390,95 @@ fn scripted_client() {
         }
     }
 }
+fn external_options(case: &str, model: &str) -> Value {
+    if case.contains("muse") {
+        return json!([{"id":"mode","type":"select","currentValue":"promptUnmatched"}]);
+    }
+    let mode = if case.contains("override") {
+        "build"
+    } else {
+        "cue"
+    };
+    json!([
+        {"id":"mode","type":"select","currentValue":mode},
+        {"id":"model","type":"select","currentValue":model,"options":[
+            {"options":[{"value":"first/test"},{"value":"first/test"}]},
+            {"options":[{"value":"second/test"},{"value":""}]}
+        ]}
+    ])
+}
+
+#[test]
+fn external_clients_discover_without_a_song_and_edit_only_after_selection() -> Result<()> {
+    for (provider, name) in [
+        (Provider::OpenCode, "opencode"),
+        (Provider::Grok, "grok"),
+        (Provider::Muse, "muse"),
+        (Provider::Kimi, "legacy"),
+        (Provider::Custom(0), "generic"),
+    ] {
+        let mut rpc = fixture(&format!("external-{name}"))?;
+        let mut c = external::connect(&mut rpc, provider)?;
+        assert!(!rpc.shared.submitted.load(SeqCst));
+        assert!(!c.audio);
+        if provider == Provider::Muse {
+            assert_eq!(c.model, "default");
+        } else {
+            assert_eq!(c.models.len(), 2);
+            assert!(c.select_model("second/test"));
+        }
+        let mut s = external::open(fixture(&format!("external-{name}-tools"))?, provider)?;
+        let Output::Reply(p) =
+            external::turn(&mut s, request(false), Some(&c), Options::default())?
+        else {
+            panic!()
+        };
+        assert_eq!(p.message, "Done");
+        assert_eq!(p.changes.len(), 1);
+        assert_eq!(p.actions.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn opencode_rejects_wrong_agent_stale_model_or_mix_before_submission() -> Result<()> {
+    let p = Provider::OpenCode;
+    assert!(external::connect(&mut fixture("external-override")?, p).is_err());
+    for (model, mix) in [
+        ("second/test", false),
+        ("missing/test", false),
+        ("first/test", true),
+    ] {
+        let mut s = external::open(fixture("external-stale-tools")?, p)?;
+        let c = choice(model, None);
+        assert!(external::turn(&mut s, request(mix), Some(&c), Options::default()).is_err());
+        assert!(!s.rpc.shared.submitted.load(SeqCst));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "opens installed client sessions without sending a song or prompt"]
+fn external_client_handshakes() -> Result<()> {
+    for p in [Provider::OpenCode, Provider::Grok, Provider::Muse] {
+        if p.executable().is_none() {
+            continue;
+        }
+        let shared = Arc::<Shared>::default();
+        let mut rpc = Rpc::configured(p, shared.clone(), false)?;
+        match resumed(connect(&mut rpc, p, false))? {
+            Output::Connected(c) => {
+                assert!(c.models.iter().any(|(id, _)| id == &c.model));
+                println!("{p:?} offered {} models", c.models.len());
+            }
+            Output::SignedOut => println!("{p:?} requires sign-in"),
+            Output::Reply(_) => panic!("Unexpected reply during setup"),
+        }
+        assert!(!shared.submitted.load(SeqCst));
+    }
+    Ok(())
+}
+
 fn google_options(model: &str, effort: &str) -> Value {
     let mut options = json!([{
         "id":"model","category":"model","type":"select","currentValue":model,
@@ -865,5 +990,134 @@ fn a_kept_session_continues_only_its_own_conversation() -> Result<()> {
             thread::sleep(Duration::from_millis(5));
         }
     }
+    Ok(())
+}
+
+#[test]
+fn local_server_discovers_models_streams_a_tool_and_returns_a_proposal() -> Result<()> {
+    use std::net::TcpListener;
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let setup = Setup {
+        port: Some(listener.local_addr()?.port()),
+        ..Default::default()
+    };
+    // Preparing a song can outlast a fixed accept timeout on a busy test runner.
+    // Shut the server down when the client leaves, including on failure.
+    let (client_alive, closed) = std::sync::mpsc::channel::<()>();
+    let server = thread::spawn(move || -> Result<()> {
+        listener.set_nonblocking(true)?;
+        for step in 0..4 {
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        if !matches!(
+                            closed.recv_timeout(Duration::from_millis(3)),
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                        ) {
+                            bail!("Client stopped before request {step}");
+                        }
+                    }
+                    Err(e) => return Err(e.into()),
+                }
+            };
+            let mut reader = BufReader::new(&socket);
+            let mut request_line = String::new();
+            reader.read_line(&mut request_line)?;
+            let mut length = 0;
+            loop {
+                let mut header = String::new();
+                ensure!(reader.read_line(&mut header)? > 0, "missing headers");
+                if header.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = header.to_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse()?;
+                }
+            }
+            let body = if step < 2 {
+                assert!(request_line.starts_with("GET /api/tags "));
+                json!({"models":[{"name":"local"},{"name":"local"},{"name":"x:cloud"},{"name":"other","remote_host":"example"}]}).to_string()
+            } else {
+                assert!(request_line.starts_with("POST /v1/chat/completions "));
+                let mut bytes = vec![0; length];
+                reader.read_exact(&mut bytes)?;
+                let request: Value = serde_json::from_slice(&bytes)?;
+                assert_eq!(request["model"], "local");
+                assert_eq!(request["stream"], true);
+                assert!(
+                    request["tools"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|t| t["function"]["name"] == "edit")
+                );
+                let events = if step == 2 {
+                    let part = |call: Value| json!({"choices":[{"delta":{"tool_calls":[call]}}]});
+                    vec![
+                        part(
+                            json!({"index":0,"id":"a","type":"function","function":{"name":"edit","arguments":"{\"edits\":["}}),
+                        ),
+                        part(
+                            json!({"index":0,"function":{"arguments":"{\"op\":\"tempo\",\"bpm\":111}]}"}}),
+                        ),
+                    ]
+                } else {
+                    let answer = request["messages"].as_array().unwrap().last().unwrap();
+                    assert_eq!(answer["role"], "tool");
+                    assert_eq!(answer["tool_call_id"], "a");
+                    vec![json!({"choices":[{"delta":{"content":"Done"},"finish_reason":"stop"}]})]
+                };
+                events
+                    .into_iter()
+                    .map(|v| format!("data: {v}\n\n"))
+                    .collect::<String>()
+                    + "data: [DONE]\n\n"
+            };
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )?;
+        }
+        Ok(())
+    });
+    let shared = Arc::<Shared>::default();
+    let p = Provider::Ollama;
+    let c = local::connect(p, &setup, &shared)?;
+    assert_eq!(c.models, vec![("local".to_string(), false)]);
+    assert!(!shared.submitted.load(SeqCst));
+    let Output::Reply(proposal) = local::send(p, shared, request(false), &c, Options::default())?
+    else {
+        panic!()
+    };
+    drop(client_alive);
+    server.join().unwrap()?;
+    assert_eq!(proposal.project.bpm, 111.);
+    Ok(())
+}
+
+#[test]
+fn provider_profiles_accept_only_unique_slots_and_absolute_custom_executables() -> Result<()> {
+    for (index, p) in Provider::ALL.into_iter().enumerate() {
+        assert_eq!(index, p.slot());
+        assert_eq!(p, serde_json::from_value(serde_json::to_value(p)?)?);
+        if p.preset().is_some() {
+            assert!(p.external() && !p.custom());
+            assert!(!p.install().is_empty());
+        }
+    }
+    assert!(serde_json::from_value::<Provider>(json!({"Custom":8})).is_err());
+    let p = Provider::Custom(0);
+    let mut setup = Setup {
+        executable: "my agent".into(),
+        ..Default::default()
+    };
+    assert!(setup.validate(p).is_err());
+    setup.executable = std::env::current_exe()?.display().to_string();
+    setup.validate(p)?;
+    setup.arguments = "--stdio\n".repeat(33);
+    assert!(setup.validate(p).is_err());
     Ok(())
 }

@@ -68,7 +68,7 @@ pub struct Producer {
     pub(crate) listening: listen::Listening,
     provider: Provider,
     connection: Option<Connected>,
-    accounts: [Option<Connected>; 3],
+    accounts: [Option<Connected>; Provider::COUNT],
     job: Option<Job>,
     #[cfg(test)]
     fixture: Option<thread_tests::Requests>,
@@ -122,7 +122,8 @@ pub struct Producer {
     failed_prompt: Option<String>,
     demo_reply: bool,
     /// Someone asked for the Providers page.
-    pub(crate) providers_wanted: bool,
+    pub(crate) providers_wanted: Option<Provider>,
+    pub(crate) add_provider: bool,
     /// The model menu is open and shows what is left of each plan.
     plans_wanted: bool,
     /// A reply finished or needs an answer while nobody was looking.
@@ -152,6 +153,7 @@ impl Producer {
     pub fn example(&mut self) {
         self.provider = Provider::Google;
         self.connection = Some(Connected {
+            setup: Default::default(),
             identity: "Google · Antigravity CLI".into(),
             model: "gemini-4-neon".into(),
             audio: true,
@@ -817,7 +819,7 @@ fn request_error(ui: &mut Ui, a: &mut Producer) {
             }
         }
         if a.connection.is_none() && ui.ink_button("Open Providers…").clicked() {
-            a.providers_wanted = true;
+            a.providers_wanted = Some(a.provider);
         }
     }
 }

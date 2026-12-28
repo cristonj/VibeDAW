@@ -131,8 +131,8 @@ fn providers_show_plans_and_change_from_their_own_cards() {
         "OpenAI · Codex",
         "Google · Antigravity",
         "Anthropic · Claude Code",
-        "Update to 0.181.0",
-        "Check for update",
+        "0.181.0 available",
+        "Update all",
         "Up to date",
         "42% used",
         "93% used",
@@ -145,8 +145,8 @@ fn providers_show_plans_and_change_from_their_own_cards() {
     );
     // Every account works at the same time. None of them is "the" provider.
     assert!(find(&out, "In use").is_none() && find(&out, "Use").is_none());
-    for p in Provider::ALL {
-        assert_eq!(d.s.producer.account(p).standing, Standing::Connected);
+    for p in &Provider::ALL[..6] {
+        assert_eq!(d.s.producer.account(*p).standing, Standing::Connected);
     }
     // Signing out everywhere asks first.
     d.click("Sign out…");
@@ -160,6 +160,24 @@ fn providers_show_plans_and_change_from_their_own_cards() {
     );
     let out = d.tick(vec![]);
     assert!(find(&out, "Turned off in Vibe").is_some());
+}
+
+#[test]
+fn setup_reveals_each_external_client_even_in_a_short_window() {
+    let mut d = Desk::new(vec2(740., 620.));
+    d.ctx.style_mut(|s| s.animation_time = 0.);
+    for p in [Provider::OpenCode, Provider::Grok, Provider::Muse] {
+        d.s.producer.providers_wanted = Some(p);
+        for _ in 0..30 {
+            d.tick(vec![]);
+        }
+        let out = d.tick(vec![]);
+        assert!(find(&out, p.title()).is_some(), "Missing {p:?}");
+        assert!(find(&out, "Refresh models").is_some());
+        d.s.producer.leave(p);
+        let out = d.tick(vec![]);
+        assert!(find(&out, "Connect").is_some());
+    }
 }
 
 #[test]
@@ -215,4 +233,76 @@ fn choices_reach_the_studio_and_survive_a_restart() {
     assert!(!d.s.producer_left && !d.s.count_time);
     assert!(d.s.producer.devices().output.is_none());
     assert_eq!(d.s.producer.wishes(), "Keep replies short.");
+}
+
+#[test]
+fn browse_and_configure_a_local_server_without_contacting_it() {
+    let mut d = Desk::new(vec2(850., 750.));
+    d.open(Page::Providers);
+    d.click("Add provider");
+    let out = d.click("Local");
+    assert!(find(&out, "Ollama").is_some());
+    assert!(find(&out, "LM Studio").is_some());
+    assert!(find(&out, "vLLM").is_some());
+    assert!(find(&out, "GitHub Copilot").is_none());
+    let out = d.click("Set up");
+    assert!(find(&out, "Text-only mode").is_some());
+    d.click("Back");
+    let out = d.click("Agents");
+    assert!(find(&out, "Ollama").is_none());
+    assert!(find(&out, "GitHub Copilot").is_some());
+    d.click("Done");
+    assert!(!d.s.book.providers.browsing());
+}
+
+#[test]
+fn usage_filters_provider_and_changes_metric_and_breakdown() {
+    let mut d = Desk::new(vec2(1100., 920.));
+    let out = d.open(Page::Usage);
+    let provider = texts(&out)
+        .into_iter()
+        .find(|t| t.0.starts_with("Codex  "))
+        .unwrap()
+        .1;
+    let out = d.press(provider);
+    assert!(texts(&out).iter().all(|t| !t.0.contains("Gemini Neon")));
+    d.click("Messages");
+    let out = d.click("Days");
+    assert!(find(&out, "Date").is_some());
+    d.click("Models");
+    let out = d.click("Est. cost");
+    assert!(texts(&out).iter().any(|t| t.0.contains("USD rates")));
+    let row = texts(&out)
+        .into_iter()
+        .find(|t| t.0.ends_with("Codex"))
+        .unwrap()
+        .1;
+    let out = d.press(row);
+    assert!(find(&out, "Save rates").is_some());
+    d.click("Save rates");
+    assert_eq!(
+        d.s.producer.rate(Provider::OpenAI, "gpt-5.6-sol"),
+        Some([0.; 3])
+    );
+}
+
+#[test]
+fn one_update_action_covers_configured_clients_including_those_without_a_registry() {
+    let mut d = Desk::new(vec2(940., 740.));
+    for page in [Page::Providers, Page::About] {
+        let out = d.open(page);
+        assert_eq!(
+            texts(&out)
+                .iter()
+                .filter(|(name, _, _)| name == "Update all")
+                .count(),
+            1
+        );
+    }
+    let targets = d.s.update_targets();
+    assert_eq!(
+        targets.iter().map(|t| t.provider).collect::<Vec<_>>(),
+        &Provider::ALL[..6]
+    );
+    assert!(targets.iter().all(|t| t.configured && !t.busy));
 }

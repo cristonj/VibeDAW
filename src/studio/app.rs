@@ -460,6 +460,9 @@ impl Studio {
                     s.book.example();
                     let page = std::env::var("VIBE_PAGE").unwrap_or_default();
                     s.book.page = super::settings::Page::named(&page).unwrap_or_default();
+                    if page == "add-provider" {
+                        s.producer.add_provider = true;
+                    }
                 }
                 Ok("folded") => {
                     s.panes.collapsed = true;

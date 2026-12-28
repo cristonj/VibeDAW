@@ -22,7 +22,12 @@ use std::{
 };
 use tempfile::TempDir;
 
+mod acp;
+mod catalog;
 mod claude;
+mod external;
+mod local;
+pub use catalog::Setup;
 mod google;
 pub mod ledger;
 mod report;
@@ -43,6 +48,22 @@ pub enum Provider {
     OpenAI,
     Google,
     Claude,
+    OpenCode,
+    Grok,
+    Muse,
+    Copilot,
+    Mistral,
+    Kimi,
+    Qwen,
+    Kiro,
+    Droid,
+    Junie,
+    Goose,
+    Pi,
+    Ollama,
+    LmStudio,
+    Vllm,
+    Custom(u8),
 }
 // Settings and archived chats before Claude used a boolean named "google".
 impl<'de> serde::Deserialize<'de> for Provider {
@@ -50,21 +71,68 @@ impl<'de> serde::Deserialize<'de> for Provider {
         match Value::deserialize(d)? {
             Value::Bool(true) => Ok(Self::Google),
             Value::Bool(false) => Ok(Self::OpenAI),
-            Value::String(name) => Self::ALL
+            v @ (Value::String(_) | Value::Object(_)) => Self::ALL
                 .into_iter()
-                .find(|p| format!("{p:?}") == name)
+                .find(|p| serde_json::to_value(p).is_ok_and(|name| name == v))
                 .ok_or_else(|| serde::de::Error::custom("Unknown provider")),
             _ => Err(serde::de::Error::custom("Invalid provider")),
         }
     }
 }
 impl Provider {
-    pub const ALL: [Self; 3] = [Self::OpenAI, Self::Google, Self::Claude];
+    // Append only. Preferences from earlier releases use this order.
+    pub const ALL: [Self; 26] = [
+        Self::OpenAI,
+        Self::Google,
+        Self::Claude,
+        Self::OpenCode,
+        Self::Grok,
+        Self::Muse,
+        Self::Copilot,
+        Self::Mistral,
+        Self::Kimi,
+        Self::Qwen,
+        Self::Kiro,
+        Self::Droid,
+        Self::Junie,
+        Self::Goose,
+        Self::Pi,
+        Self::Ollama,
+        Self::LmStudio,
+        Self::Vllm,
+        Self::Custom(0),
+        Self::Custom(1),
+        Self::Custom(2),
+        Self::Custom(3),
+        Self::Custom(4),
+        Self::Custom(5),
+        Self::Custom(6),
+        Self::Custom(7),
+    ];
+    pub fn slot(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|p| *p == self)
+            .expect("known provider")
+    }
+    pub const COUNT: usize = Self::ALL.len();
+    /// These clients manage sign-in and updates outside Vibe.
+    pub fn external(self) -> bool {
+        !matches!(self, Self::OpenAI | Self::Google | Self::Claude)
+    }
     pub fn title(self) -> &'static str {
         match self {
             Self::OpenAI => "OpenAI · Codex",
             Self::Google => "Google · Antigravity",
             Self::Claude => "Anthropic · Claude Code",
+            Self::OpenCode => "OpenCode",
+            Self::Grok => "xAI · Grok",
+            Self::Muse => "Meta · Muse Code",
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
+            Self::Vllm => "vLLM",
+            Self::Custom(_) => "Custom ACP",
+            _ => self.preset().unwrap().name,
         }
     }
     pub fn install(self) -> &'static str {
@@ -72,6 +140,14 @@ impl Provider {
             Self::OpenAI => "https://developers.openai.com/codex/cli/",
             Self::Google => "https://antigravity.google/docs/cli/",
             Self::Claude => "https://code.claude.com/docs/en/setup",
+            Self::OpenCode => "https://opencode.ai/docs/",
+            Self::Grok => "https://github.com/xai-org/grok-build",
+            Self::Muse => "https://dev.meta.ai/docs/muse-code",
+            Self::Ollama => "https://ollama.com/download",
+            Self::LmStudio => "https://lmstudio.ai/docs/developer",
+            Self::Vllm => "https://docs.vllm.ai/en/latest/serving/openai_compatible_server/",
+            Self::Custom(_) => "https://agentclientprotocol.com/get-started/agents",
+            _ => self.preset().unwrap().url,
         }
     }
     /// Where the provider shows the plan and what it costs.
@@ -79,7 +155,7 @@ impl Provider {
         match self {
             Self::OpenAI => Some("https://chatgpt.com/codex/settings/usage"),
             Self::Claude => Some("https://claude.ai/settings/usage"),
-            Self::Google => None,
+            _ => None,
         }
     }
     /// Where the official installer puts the client.
@@ -88,17 +164,33 @@ impl Provider {
         if self == Self::Google {
             return Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("agy/bin"));
         }
-        Some(env::home_dir()?.join(".local/bin"))
+        #[cfg(windows)]
+        if self == Self::Muse {
+            return Some(PathBuf::from(env::var_os("LOCALAPPDATA")?).join("Programs/muse"));
+        }
+        Some(env::home_dir()?.join(match self {
+            Self::OpenCode => ".opencode/bin",
+            Self::Grok => ".grok/bin",
+            Self::Droid => ".factory/bin",
+            Self::Kimi => ".kimi/bin",
+            Self::Goose => ".local/bin",
+            Self::Junie => ".junie/bin",
+            _ => ".local/bin",
+        }))
     }
     pub fn executable(self) -> Option<PathBuf> {
         let name = match self {
             Self::OpenAI => "codex",
             Self::Google => "agy",
             Self::Claude => "claude",
+            Self::OpenCode => "opencode",
+            Self::Grok => "grok",
+            Self::Muse => "muse",
+            _ => self.preset()?.binary,
         };
         let exe = format!("{name}{}", env::consts::EXE_SUFFIX);
         let mut candidates = vec![];
-        if let Some(path) = env::var_os(format!("VIBE_{}", name.to_uppercase())) {
+        if let Some(path) = env::var_os(format!("VIBE_{}", name.replace('-', "_").to_uppercase())) {
             candidates.push(PathBuf::from(path));
         }
         let mut dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
@@ -116,11 +208,43 @@ impl Provider {
         {
             dirs.push(dir);
         }
+        #[cfg(windows)]
+        if self == Self::Muse {
+            dirs.extend(env::var_os("MUSE_INSTALL_DIR").map(PathBuf::from));
+        }
+        #[cfg(windows)]
+        if let Some(roaming) = env::var_os("APPDATA") {
+            dirs.push(PathBuf::from(roaming).join("npm"));
+        }
         for dir in dirs {
             candidates.push(dir.join(&exe));
             // npm's Windows shim is a shell script. Launch the official native binary directly.
             #[cfg(windows)]
-            if self == Self::OpenAI {
+            if self == Self::Muse {
+                // The official Windows launcher records the version next to its native binary.
+                if let Ok(version) = fs::read_to_string(dir.join(".muse-version")) {
+                    let v = version.trim();
+                    if !v.is_empty()
+                        && v.bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
+                    {
+                        candidates.push(dir.join(format!("muse-bin-{v}.exe")));
+                    }
+                }
+            } else if self == Self::OpenCode {
+                let arch = if cfg!(target_arch = "aarch64") {
+                    "arm64"
+                } else {
+                    "x64"
+                };
+                // The current @opencode/cli installer ships its own native v2 binary.
+                candidates.push(dir.join("node_modules/@opencode/cli/bin/opencode.exe"));
+                candidates.push(dir.join(format!("node_modules/@opencode/cli/node_modules/@opencode/cli-windows-{arch}/bin/opencode.exe")));
+                for base in ["node_modules/opencode-ai/node_modules", "node_modules"] {
+                    candidates
+                        .push(dir.join(format!("{base}/opencode-windows-{arch}/bin/opencode.exe")));
+                }
+            } else if self == Self::OpenAI {
                 let (arch, triplet) = if cfg!(target_arch = "aarch64") {
                     ("arm64", "aarch64")
                 } else {
@@ -134,6 +258,15 @@ impl Provider {
                     candidates.push(vendor.join("codex/codex.exe"));
                 }
             }
+        }
+        #[cfg(windows)]
+        if self == Self::OpenCode
+            && let Some(local) = env::var_os("LOCALAPPDATA")
+        {
+            candidates.push(
+                PathBuf::from(local)
+                    .join("Programs/ai.opencode.desktop/resources/opencode-cli.exe"),
+            );
         }
         candidates.into_iter().find(|p| executable_file(p))
     }
@@ -205,6 +338,7 @@ fn t3_client_dir(home: &Path) -> Option<PathBuf> {
 
 #[derive(Clone, Default)]
 pub struct Connected {
+    pub setup: Setup,
     pub models: Vec<(String, bool)>,
     /// Reasoning choices each model advertised. Models without any are omitted.
     pub efforts: Vec<(String, Vec<String>)>,
@@ -215,6 +349,19 @@ pub struct Connected {
     pub audio: bool,
 }
 impl Connected {
+    /// A missing OpenCode model can mean the default now belongs to another service.
+    /// Keep the saved destination visible and let the pre-send check block it until
+    /// the musician explicitly picks a replacement.
+    pub fn restore_model(&mut self, provider: Provider, model: &str) -> bool {
+        if self.select_model(model) {
+            return true;
+        }
+        if provider.external() {
+            self.model = model.to_owned();
+            self.effort = None;
+        }
+        false
+    }
     /// Returns false, changing nothing, when the model was not advertised.
     pub fn select_model(&mut self, model: &str) -> bool {
         if model == self.model {
@@ -321,23 +468,57 @@ impl Job {
         expected: Option<Connected>,
         options: Options,
     ) -> Self {
-        Self::spawn(move |shared| match request {
-            Some(request) => {
-                lock(&shared.steering).connecting = provider != Provider::Claude;
-                session::send(provider, shared, request, expected.as_ref(), options)
+        Self::spawn(move |shared| {
+            ensure!(
+                !crate::updates::installing(provider),
+                "This client is updating. Try again when it finishes."
+            );
+            match request {
+                Some(request) => {
+                    lock(&shared.steering).connecting =
+                        provider != Provider::Claude && provider.port().is_none();
+                    session::send(provider, shared, request, expected.as_ref(), options)
+                }
+                None if provider.external() => Self::discover(provider, Setup::default(), shared),
+                None if provider == Provider::Claude => {
+                    claude::sign_in(&shared).map(Output::Connected)
+                }
+                None => connect(
+                    &mut Rpc::configured(provider, shared, false)?,
+                    provider,
+                    true,
+                ),
             }
-            None if provider == Provider::Claude => claude::sign_in(&shared).map(Output::Connected),
-            None => connect(
-                &mut Rpc::configured(provider, shared, false)?,
-                provider,
-                true,
-            ),
         })
+    }
+    fn discover(p: Provider, setup: Setup, shared: Arc<Shared>) -> Result<Output> {
+        ensure!(
+            !crate::updates::installing(p),
+            "This client is updating. Try again when it finishes."
+        );
+        let mut connected = if p.port().is_some() {
+            local::connect(p, &setup, &shared)?
+        } else {
+            let mut rpc = setup.start(p, shared)?;
+            external::connect(&mut rpc, p)?
+        };
+        connected.setup = setup;
+        Ok(Output::Connected(connected))
+    }
+    pub fn check(p: Provider, setup: Setup) -> Self {
+        Self::spawn(move |shared| Self::discover(p, setup, shared))
     }
     /// Restores a sign-in the official client already saved. Never opens a browser or starts a
     /// login: without a saved sign-in, or without the client, this yields `Output::SignedOut`.
     pub fn resume(provider: Provider) -> Self {
         Self::spawn(move |shared| {
+            ensure!(
+                !crate::updates::installing(provider),
+                "This client is updating. Try again when it finishes."
+            );
+            if provider.external() {
+                return resumed(Self::discover(provider, Setup::default(), shared));
+            }
             if provider == Provider::Claude {
                 return resumed(claude::connect().map(Output::Connected));
             }
@@ -396,6 +577,9 @@ impl Job {
     /// Signs out with the provider's own client.
     pub fn sign_out(provider: Provider) -> Self {
         leave(provider);
+        if provider.external() {
+            return Self::spawn(|_| Ok(Output::SignedOut));
+        }
         if provider == Provider::OpenAI {
             return Self::spawn(|shared| {
                 let mut rpc = Rpc::configured(Provider::OpenAI, shared, false)?;
@@ -439,6 +623,7 @@ fn connect(rpc: &mut Rpc, provider: Provider, interactive: bool) -> Result<Outpu
         Provider::Claude => claude::connect(),
         Provider::OpenAI => codex::connect(rpc, interactive),
         Provider::Google => google::connect(rpc, interactive, google::saved_personal_login),
+        _ => external::connect(rpc, provider),
     }
     .map(Output::Connected)
 }
