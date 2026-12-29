@@ -1,11 +1,13 @@
 """Capture the companion's offline demo for the website, not App Store submission."""
 from io import BytesIO
 import os
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
 from PIL import Image
+from playwright.sync_api import expect
 
 from capture import offline_page
 from screenshots import ROOT, SITE
@@ -47,6 +49,19 @@ def capture(folder, page):
     app.get_by_text("0:04", exact=True).last.wait_for()
     button("Pause").tap()
     shot("listening", "Queue")
+
+    # A paused timestamp should remain the same in the draft and the editor.
+    note = app.get_by_role("button", name=re.compile(r"^Note at ")).last
+    stamp = note.get_attribute("aria-label").removeprefix("Note at ")
+    assert stamp != "0:00"
+    note.tap()
+    app.get_by_label("Mix note", exact=True).last.fill("Bring the lead in more gently")
+    button("Add to draft").tap()
+    button("Open song in editor here").tap()
+    app.get_by_text(stamp + " / 0:20", exact=True).last.wait_for()
+    tap("Cue")
+    button("Continue draft").tap()
+    expect(app.locator("textarea").last).to_have_value(f"[{stamp}] Bring the lead in more gently")
 
 
 if __name__ == "__main__":

@@ -33,6 +33,7 @@ VIEWS = (
     ("prompter", "prompter", False, "prompter", (360, 252, 1440, 792)),
     ("score", "song", False, "score", None),
     ("history", "song", True, "history", (219, 47, 1031, 803)),
+    ("listen", "listen", True, "playlists", (301, 180, 949, 670)),
     ("connect", "connect", True, "projects", (331, 176, 919, 674)),
     ("cloud", "cloud", True, "cloud", (331, 213, 919, 637)),
 )

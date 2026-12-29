@@ -39,10 +39,10 @@ This page describes the latest work on `main`. See the [release notes](https://g
 
 - **An engine that keeps up.** The audio engine is native Rust. Our [stress test](docs/development.md#performance-checks) plays 98,304 notes on 48 channels while making more than 900 edits in eight seconds, with no missing audio frames.
 - **Compose.** Piano roll with [chord labels](docs/guide.md#notes-and-drums), step grid, a rack for every instrument, linked patterns, ghost notes, groove extraction, strum, arpeggiate, humanize, scale tools, and bends and slides for each note. Mix odd meters, tempo ramps and key changes in one song.
-- **Tab to complete music.** Write a couple of bars and press **Alt+P** to hear a continuation in your mix. Keep a word, a bar or the whole phrase with **Tab**. It runs locally for drums, melodies, lyrics and arrangements.
-- **Record.** 24-bit takes with a metronome, count-in, punch, loop passes, ratings and comping. MIDI keyboards, pads and controllers connect by themselves.
-- **Edit audio.** Warp markers, time-stretch, pitch and formant shifts, vocal tuning, noise repair, beat and key detection, transient slicing and stem separation, all on your computer. A split keeps your clip trims and mutes the source.
-- **Mix and export.** VST® 3 instruments and effects, buses, eight sends per track, sidechain ducking, EQ, compression, gate, limiter, LUFS and true peak. Automate anything by drawing it or performing it on a hardware knob. Freeze heavy tracks. Export the song or a range to a loudness target.
+- **Tab to complete music.** Write a couple of bars and press **Alt+P** to hear a continuation in your mix. Keep a word, a bar or the whole phrase with **Tab**. For a full arrangement, use **Bars → Build a song from this loop**, listen first and accept the sections together.
+- **Record.** 24-bit takes with a metronome, count-in, punch, loop passes, ratings and comping. Forgot to press Record? **Shift+R** keeps your last MIDI keyboard performance.
+- **Edit audio.** Warp markers, time-stretch, pitch and formant shifts, vocal tuning, noise repair, beat and key detection, transient slicing and stem separation, all on your computer. Turn an instrument or drum recording into editable notes and keep the source audio.
+- **Mix and export.** VST® 3 instruments and effects, buses, eight sends per track, sidechain ducking, EQ, compression, gate, limiter, LUFS and true peak. Automate anything by drawing it or performing it on a hardware knob. Check your mix in mono, then export in stereo at a loudness you choose.
 - **Select anything together.** Hold **Ctrl** to pick clips, tracks, notes, automation points or lyrics, then change them in one move. Right-click for a menu on everything.
 
 ### From performance to page
@@ -61,8 +61,8 @@ This page describes the latest work on `main`. See the [release notes](https://g
 - **Bring a session across.** Open a copy of an Ableton Live, REAPER, LMMS or DAWproject arrangement. See [what transfers](docs/guide.md#formats-and-limits).
 - **Export everything.** WAV up to 96 kHz and 32-bit float, aligned stems, DAWproject and expressive MIDI. With FFmpeg installed, also FLAC, AIFF, MP3, AAC, Opus and Vorbis.
 - **Edit on another computer.** [Vibe Connect](docs/guide.md#vibe-connect) opens every project on your main computer from another one, or from your phone, after pairing once with a private code. It is experimental and needs no account.
-- **Listen while you work.** Use desktop media keys to pause, resume and jump 15 seconds in either direction.
-- **Take your songs with you.** The [iPhone companion](docs/guide.md#vibe-on-your-phone), now in testing, plays mixes from your computer. Make private playlists, skip songs from the Lock Screen, record takes and work with Cue.
+- **Listen while you work.** Build [playlists of saved songs](docs/guide.md#listen-to-saved-songs), match their loudness and skip between them with your media keys. In the editor, those keys jump 15 seconds.
+- **Take your songs with you.** The [iPhone companion](docs/guide.md#vibe-on-your-phone), now in testing, plays mixes from your computer. Keep playlists offline, skip tracks from the Lock Screen and add a timestamped note to a Cue draft while listening.
 
 <table>
 <tr>

@@ -1,12 +1,16 @@
 ## What’s new in Vibe 0.14.0
 
-**Control playback away from the studio window.** Start a song and use your system’s media controls to play, pause or seek. Next and Previous jump 15 seconds within the song. Stop playback to release the controls.
+**Make a playlist of your own songs.** Choose **File → Listen to playlists…** to queue saved projects without closing the one you’re working on. Match loudness across songs, shuffle a copy and use the system media controls to pause, seek or skip. In the editor, Next and Previous move 15 seconds. Right-click the speaker to check a mix in mono without changing its export.
+
+**Keep a part you just played.** Press **Shift+R** after playing a MIDI keyboard to catch a phrase you forgot to record. For an audio recording, right-click the clip and choose **Turn into notes** to get editable MIDI alongside the muted original.
+
+**Try a whole song from a loop.** Select bars or set a loop, then choose **Bars → Build a song from this loop**. Listen with **Alt+P**, accept with **Tab** or dismiss with **Esc**. Section edits now carry tempo ramps and automation with the music.
 
 **Move lyrics between a recording and a video.** Open **Notes & lyrics → …** beside **+ Lyric**. Import timed LRC or SRT files, paste a verse at the playhead or export LRC, SRT or plain text. Enhanced LRC keeps syllable timing. SRT supports overlapping and multiline cues.
 
 **Hear the edit you made.** Stem separation keeps clip trims and produces audible parts even when you split a muted clip again. Hover over the EQ graph to read frequency and gain. The EQ display and piano roll do less work as you edit.
 
-**Listen to your own mixes on iPhone.** The companion app is in testing. Pair it with your computer to make private playlists, shuffle, repeat and skip songs from the Lock Screen. Your computer renders the mixes and needs to stay online. The phone loads the first mix and prepares upcoming songs as you listen.
+**Take your mixes offline on iPhone.** The companion app is in testing. Pair it with your computer to stream mixes or download songs and playlists for offline listening. Play all follows your search and sorting. Skip tracks from the Lock Screen, save a timestamped note to a Cue draft or open the song where you’re listening. In desktop Recent, **Keep in Connect** keeps a project available to your phone after it leaves the recent list.
 
 On Vibe 0.13 or later, choose **Settings → Updates & about → Check now**, save your work and restart after downloading the update.
 

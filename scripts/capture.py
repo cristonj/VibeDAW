@@ -1,6 +1,7 @@
 """Render local site and phone assets in an isolated, offline Chrome page."""
 from contextlib import contextmanager
 import os
+import re
 from urllib.parse import unquote, urlsplit
 
 from playwright.sync_api import sync_playwright
@@ -18,6 +19,19 @@ def offline_page(folder, html, width, height, scale, **options):
             return route.fulfill(content_type="text/html", body=html)
         file = (folder / unquote(url.path).lstrip("/")).resolve()
         if file.is_relative_to(folder) and file.is_file():
+            # Chrome only seeks in the phone demo if local audio supports byte ranges.
+            if file.suffix == ".wav":
+                span = re.fullmatch(r"bytes=(\d+)-(\d*)", route.request.headers.get("range", ""))
+                if span:
+                    size = file.stat().st_size
+                    start = int(span[1])
+                    end = min(int(span[2] or size - 1), size - 1)
+                    if start > end:
+                        return route.fulfill(status=416, headers={"Content-Range": f"bytes */{size}"})
+                    return route.fulfill(
+                        status=206, content_type="audio/wav", body=file.read_bytes()[start:end + 1],
+                        headers={"Accept-Ranges": "bytes", "Content-Range": f"bytes {start}-{end}/{size}"},
+                    )
             return route.fulfill(path=file)
         route.abort()
 

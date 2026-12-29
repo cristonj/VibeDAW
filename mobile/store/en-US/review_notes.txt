@@ -7,7 +7,7 @@ Vibe is a companion to a free desktop music studio. Normally it pairs with a com
 5. After about five seconds, the reply shows what it changed. Tap Sheet music inside it to read the part.
 6. To leave, open the menu on the song list and tap "Exit demo".
 
-To test listening, tap Play all on the song list. Tap the player to see the queue, seek or repeat a song. Try pause, play and skip in Control Center. Close the player, open Playlists, tap New, name the list and add two songs. Tap Done, then Play.
+To test listening, tap Play all on the song list. Tap the player. In Now playing, tap Note at, type a note and choose Add to draft. Open the song, tap Cue and choose Continue draft. Sending is optional. Offline downloads require pairing with a computer and are hidden in the demo. Return to Songs and tap Play all again. Tap the player to see the queue, seek or repeat a song. Try pause, play and skip in Control Center. Close the player, open Playlists, tap New, name the list and add two songs. Tap Done, then Play.
 
 To try the editors, tap New song, enter a title and choose Create song. Tap + MIDI, place notes on the grid and tap Save. Tap Lyrics and then + Lyric to enter text or paste an SRT subtitle. Save it, then choose Copy SRT in Lyrics. Demo edits last for this session.
 
