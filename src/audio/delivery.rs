@@ -127,6 +127,55 @@ impl Default for Mix {
     }
 }
 
+const LISTENING_LUFS: f32 = -14.;
+const LISTENING_MAX_BOOST_DB: f32 = 12.;
+const LISTENING_MAX_CUT_DB: f32 = -24.;
+
+fn loudness_gain(
+    levels: crate::dsp::live::Loudness,
+    target: f32,
+    bounds: Option<(f32, f32)>,
+) -> Option<(f32, f32, f32)> {
+    let level = levels.integrated?;
+    // Leave room for rounding and dither at the highest sample.
+    let ceiling = -1.002 - levels.true_peak.unwrap_or(-120.);
+    let mut wanted = target - level;
+    if let Some((min_db, max_db)) = bounds {
+        wanted = wanted.clamp(min_db, max_db);
+    }
+    Some((level, wanted, wanted.min(ceiling)))
+}
+
+/// Scales a full stereo mix in place toward -14 LUFS with a -1 dBTP peak
+/// ceiling and bounded loudness shift. Leaves silence or unmeasurable mixes alone.
+pub(crate) fn match_loudness(frames: &mut [[f32; 2]], rate: u32) {
+    if frames.is_empty() || rate == 0 {
+        return;
+    }
+    let mut meter = crate::dsp::live::Meter::new(rate);
+    for chunk in frames.chunks(4096) {
+        meter.hear(chunk);
+    }
+    let Some((_, _, change)) = loudness_gain(
+        meter.finish(),
+        LISTENING_LUFS,
+        Some((LISTENING_MAX_CUT_DB, LISTENING_MAX_BOOST_DB)),
+    ) else {
+        return;
+    };
+    if !change.is_finite() || change.abs() < 0.05 {
+        return;
+    }
+    let gain = 10f32.powf(change / 20.);
+    if !gain.is_finite() || gain <= 0. {
+        return;
+    }
+    for [l, r] in frames.iter_mut() {
+        *l *= gain;
+        *r *= gain;
+    }
+}
+
 type Sink<'a> = dyn FnMut(Frame) -> Result<()> + 'a;
 
 impl Mix {
@@ -251,12 +300,8 @@ impl Mix {
         if let (Some(target), Some(mut meter)) = (self.target, meter) {
             meter.hear(&block);
             let levels = meter.finish();
-            // Leave room for rounding and dither at the highest sample.
-            let ceiling = -1.002 - levels.true_peak.unwrap_or(-120.);
-            let wanted = levels.integrated.map_or(0., |v| target - v);
-            let change = wanted.min(ceiling);
-            gain = 10f32.powf(change / 20.);
-            if let Some(level) = levels.integrated {
+            if let Some((level, wanted, change)) = loudness_gain(levels, target, None) {
+                gain = 10f32.powf(change / 20.);
                 *message += &format!(" · {:.1} LUFS", level + change);
                 if change < wanted {
                     *message += &format!(". Peaks held it back from {target}.");
@@ -567,6 +612,55 @@ mod tests {
             }
         }
         Ok(())
+    }
+
+    #[test]
+    fn match_loudness_levels_quiet_and_loud_mixes_within_bounds() {
+        let rate = EXPORT_RATE;
+        let sine = |amp: f32| -> Vec<[f32; 2]> {
+            (0..rate as usize * 2)
+                .map(|i| {
+                    let s = amp * (TAU * 440. * i as f32 / rate as f32).sin();
+                    [s, s]
+                })
+                .collect()
+        };
+
+        // Quiet mix (~-24 LUFS) lifts to -14 LUFS; hot mix (~-5 LUFS) pulls down to -14 LUFS.
+        for amp in [0.09, 0.7] {
+            let mut frames = sine(amp);
+            match_loudness(&mut frames, rate);
+            let levels = crate::dsp::analysis::levels(&frames, rate);
+            assert!(
+                (levels.lufs.unwrap() - LISTENING_LUFS).abs() < 0.15,
+                "amp={amp} lufs={:?}",
+                levels.lufs
+            );
+            assert!(levels.true_peak_dbfs.unwrap() <= -1.);
+        }
+
+        // Ultra-quiet mix is capped at +12 dB rather than blasting noise.
+        let mut whisper = sine(0.01);
+        let before = crate::dsp::analysis::levels(&whisper, rate).lufs.unwrap();
+        match_loudness(&mut whisper, rate);
+        let after = crate::dsp::analysis::levels(&whisper, rate).lufs.unwrap();
+        assert!((after - before - LISTENING_MAX_BOOST_DB).abs() < 0.15);
+
+        // Tall transient holds gain at the -1 dBTP ceiling without clipping.
+        let mut dynamic = sine(0.05);
+        dynamic[1000] = [0.85, 0.85];
+        match_loudness(&mut dynamic, rate);
+        let peak = crate::dsp::analysis::levels(&dynamic, rate)
+            .true_peak_dbfs
+            .unwrap();
+        assert!(peak <= -1. && peak > -1.05, "peak={peak}");
+
+        // Silence and empty inputs remain untouched.
+        let mut silent = vec![[0.; 2]; 4096];
+        match_loudness(&mut silent, rate);
+        assert!(silent.iter().all(|&f| f == [0.; 2]));
+        let mut empty: Vec<[f32; 2]> = vec![];
+        match_loudness(&mut empty, rate);
     }
 
     fn tagged(folder: &Path) -> Result<Mix> {

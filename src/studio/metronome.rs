@@ -48,7 +48,8 @@ impl Studio {
         let Some(player) = &self.player else { return };
         let m = self.metronome;
         // A sound previewed in the browser is not the song.
-        let alone = self.library.previewing() && !self.playing;
+        let alone =
+            !self.playing && (self.library.previewing() || self.projects.listening.now().is_some());
         let song = if m.clicks(self.recording.running()) && !alone {
             m.level
         } else {

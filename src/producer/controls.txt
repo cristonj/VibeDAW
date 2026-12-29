@@ -168,6 +168,7 @@ file_menu
 	History
 	Import audio or MIDI…
 	Keyboard shortcuts…
+	Listen to playlists…
 	New project
 	Open demo
 	Open…
@@ -209,6 +210,9 @@ tools_menu
 	Velocity
 speakers
 	Add to favorites
+	Monitor
+	Mono
+	Stereo
 song_key
 	Blues
 	Detect from notes
@@ -286,6 +290,7 @@ history
 	Version
 projects
 	Connect
+	Listen
 	New project
 	Open demo
 	Open file…

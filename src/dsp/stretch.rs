@@ -104,14 +104,17 @@ impl Place {
             end,
         }
     }
-    /// Clip seconds at which the recording's `a` to `b` is heard.
-    pub fn times(&self, a: f64, b: f64) -> impl Iterator<Item = (f64, f64)> + '_ {
+    /// Clip seconds at which the recording's `a` to `b` is heard, and whether its
+    /// beginning is cut off there.
+    pub fn times(&self, a: f64, b: f64) -> impl Iterator<Item = (f64, f64, bool)> + '_ {
         let (a, b) = self.reversed.map_or((a, b), |n| (n - b, n - a));
         let (a, b) = (interp(&self.map, a), interp(&self.map, b));
         self.passes.iter().filter_map(move |&(at, from, to)| {
             let start = at + (a.max(from) - from) / self.speed;
             let end = (at + (b.min(to) - from) / self.speed).min(self.end);
-            (end - start > 0.04).then_some((start, end))
+            // What was heard to begin here can be a moment off.
+            let cut = (from - a) / self.speed > 0.05;
+            (end - start > 0.04).then_some((start, end, cut))
         })
     }
 }

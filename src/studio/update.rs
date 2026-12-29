@@ -565,6 +565,7 @@ impl eframe::App for Studio {
         self.guide_finish(ctx);
         self.sync_panel_defaults(auto_panels);
         self.play_control_sound(ctx);
+        self.listen_tick(ctx);
         self.publish_playback(ctx, native);
         self.capture(ctx);
         if self.workspace.switched {

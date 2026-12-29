@@ -134,11 +134,14 @@ fn output<T: SizedSample + FromSample<f32> + 'static>(
     mut rx: rtrb::Consumer<Frame>,
     gauge: Arc<Gauge>,
     wake: thread::Thread,
-) -> Result<cpal::Stream> {
+) -> Result<cpal::Stream>
+where
+    f32: FromSample<T>,
+{
     let (cfg, first) = (&out.config, out.pair);
     let channels = cfg.channels as usize;
     let fail = gauge.clone();
-    let mut mute = Mute::new(cfg.sample_rate.0);
+    let mut monitor = Monitor::new(cfg.sample_rate.0);
     Ok(out.device.build_output_stream(
         cfg,
         move |buf: &mut [T], _| {
@@ -148,7 +151,7 @@ fn output<T: SizedSample + FromSample<f32> + 'static>(
             for out in buf.chunks_mut(channels) {
                 devices::place(out, rx.pop().unwrap_or_default(), first);
             }
-            mute.apply(buf, channels, muted());
+            monitor.apply(buf, channels, first, muted(), is_mono());
             wake.unpark();
         },
         move |_| fail.failed.store(true, Relaxed),

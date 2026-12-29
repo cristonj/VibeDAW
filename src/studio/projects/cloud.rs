@@ -32,7 +32,7 @@ impl Projects {
         self.notice.clear();
         self.items.clear();
         if !(self.direct() && source == Source::Browser)
-            && source != Source::Recent
+            && !matches!(source, Source::Recent | Source::Listen)
             && !self.account.is_empty()
             && (source != Source::Cloud || !self.local_only)
         {
@@ -197,7 +197,7 @@ impl Studio {
                 state.local_only = event["localOnly"] == true;
                 state.resume(event["uid"].as_str().unwrap_or_default());
                 if state.link.as_ref().is_some_and(|l| l.restoring)
-                    && (!state.open || state.source == Source::Recent)
+                    && (!state.open || matches!(state.source, Source::Recent | Source::Listen))
                 {
                     return Ok(());
                 }

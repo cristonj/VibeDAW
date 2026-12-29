@@ -7,6 +7,7 @@ pub(crate) use dictate::RECORD_SECONDS;
 pub(crate) use dictate::{dictate, record};
 pub(crate) use input::Route;
 mod delay;
+mod keep;
 #[path = "recording/midi.rs"]
 mod midi_input;
 mod passes;
@@ -23,6 +24,9 @@ const LINES: usize = 8;
 #[derive(Default)]
 pub(super) struct Recorder {
     midi: midi_input::InputState,
+    recent: keep::Recent,
+    /// Said once how to keep what was played without Record.
+    told: bool,
     plan: passes::Plan,
     punch_limit: Option<usize>,
     pub(super) open: bool,
@@ -538,13 +542,17 @@ impl Studio {
         let tip = format!("{tip}\nRight-click for options");
         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &what));
         crate::skin::context_menu(&hit, |ui| {
-            if ui.ink_button("Audio options…").clicked() {
+            use crate::editor::context::item;
+            if item(ui, "Audio options…", "", None) {
                 self.open_recording();
-                ui.close();
             }
-            if ui.ink_button("MIDI options…").clicked() {
+            if item(ui, "MIDI options…", "", None) {
                 self.open_midi();
-                ui.close();
+            }
+            let keep = super::shortcuts::Command::KeepPlayed;
+            let keys = self.key_hint(keep);
+            if item(ui, keep.name(), &keys, self.nothing_played()) {
+                self.keep_played();
             }
             ui.separator();
             let mut prefs = self.producer.studio_prefs();

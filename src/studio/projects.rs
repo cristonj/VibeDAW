@@ -14,6 +14,7 @@ use std::time::Instant;
 mod autosave;
 mod cloud;
 mod connect;
+pub(super) mod listen;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -83,6 +84,7 @@ impl Song {
 enum Source {
     #[default]
     Recent,
+    Listen,
     Cloud,
     Browser,
 }
@@ -99,6 +101,7 @@ type Download = Result<(Project, bool)>;
 pub(super) struct Projects {
     pub(super) open: bool,
     pub(super) recent: Recent,
+    pub(super) listening: listen::Listening,
     source: Source,
     link: Option<Link>,
     pc: connect::Panel,

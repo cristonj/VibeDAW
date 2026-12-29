@@ -36,7 +36,7 @@ places! {
     ExportMenu "export_menu" "Export menu" "the Export menu" "midi stems wav";
     ClipMenu "clip_menu" "Clip menu" "the Clip menu" "clip name start length";
     ToolsMenu "tools_menu" "Tools menu" "the Tools menu" "quantize humanize strum arpeggio transpose";
-    Speakers "speakers" "Speakers and metering" "the volume menu" "master volume loudness";
+    Speakers "speakers" "Speakers and metering" "the volume menu" "master volume loudness mono stereo monitor";
     SongKey "song_key" "Song key" "the song's key" "scale minor major";
     TimeSignature "time_signature" "Time signature" "the time signature" "meter 4/4 3/4";
     Effects "effects" "Effects" "the track's effects" "eq compressor gate limiter reverb delay";
@@ -45,7 +45,7 @@ places! {
     Plugins "plugins" "VST 3 plug-ins" "the track's plug-ins" "vst inserts";
     Find "find" "Find and replace" "Find and replace" "search clip bar jump";
     History "history" "History" "the history" "versions checkpoints log undo";
-    Projects "projects" "Projects" "Projects" "songs open recent cloud share";
+    Projects "projects" "Projects" "Projects" "songs open recent cloud share playlists listen";
     Export "export" "Export audio" "Export" "render bounce mp3 wav flac";
     SheetMusic "sheet_music" "Sheet music" "the sheet music" "score notation tab chords print";
     Teleprompter "teleprompter" "Teleprompter" "the teleprompter" "prompter lyrics karaoke";

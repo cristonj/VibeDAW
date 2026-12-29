@@ -435,7 +435,7 @@ impl Studio {
                         s.toggle_sidebar();
                     }
                 }
-                Ok("projects") => {
+                Ok(view @ ("projects" | "listen")) => {
                     s.projects.open = true;
                     for name in [
                         "Slow bloom",
@@ -448,6 +448,9 @@ impl Studio {
                             .join("Vibe Projects")
                             .join(format!("{name}.vibe"));
                         s.projects.recent.remember(&path);
+                    }
+                    if view == "listen" {
+                        s.projects.example_playlist();
                     }
                 }
                 Ok("connect") => s.projects.open_cloud().expect("offline capture"),

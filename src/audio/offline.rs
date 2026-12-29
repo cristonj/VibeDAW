@@ -33,6 +33,27 @@ pub fn render_range(
     r.end = (r.clock.seconds(to as f64) * r.rate).round() as u64;
     collect(r, cancel)
 }
+/// Renders a full mix from beat 0 through `end_beat` plus the desktop effect
+/// and release tail, bounded to `max_seconds`.
+pub(crate) fn render_mix(
+    p: &Project,
+    end_beat: f32,
+    max_seconds: f64,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<[f32; 2]>> {
+    ensure!(
+        end_beat > 0. && end_beat.is_finite() && max_seconds > 0. && max_seconds.is_finite(),
+        "Invalid render range"
+    );
+    let mut r = Renderer::new(p, EXPORT_RATE, false);
+    let base = (r.clock.seconds(end_beat as f64) * r.rate).round() as u64;
+    let tail = live::tail(p, EXPORT_RATE);
+    let limit = (max_seconds * r.rate).round() as u64;
+    r.end = base.saturating_add(tail);
+    r.include_releases();
+    r.end = r.end.min(limit);
+    collect(r, cancel)
+}
 pub fn render_track(p: &Project, track: usize, cancel: &dyn Fn() -> bool) -> Result<Vec<[f32; 2]>> {
     let mut t = p.tracks.get(track).context("Missing track")?.clone();
     t.routing = Routing::default();
@@ -344,5 +365,24 @@ fn normalized_stem_is_the_original_divided_by_its_peak() -> Result<()> {
             .into_iter()
             .eq(original.iter().map(|v| v / peak))
     );
+    Ok(())
+}
+
+#[test]
+fn listening_tail_stops_at_the_duration_limit() -> Result<()> {
+    let mut p = Project {
+        bpm: 120.,
+        ..Default::default()
+    };
+    let mut track = Track::new("Keys", Sound::Keys);
+    track.space = 0.7;
+    let mut clip = Clip::new("Hit", 0., 2.);
+    clip.add(60, 1., 1., 0.8);
+    track.clips.push(clip);
+    p.tracks.push(track);
+
+    let capped = render_mix(&p, 2., 1.5, &|| false)?;
+    assert_eq!(capped.len(), (1.5 * EXPORT_RATE as f64).round() as usize);
+    assert!(render_mix(&p, 0., 60., &|| false).is_err());
     Ok(())
 }

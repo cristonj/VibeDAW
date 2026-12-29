@@ -25,20 +25,22 @@ impl Section {
             self.ids.extend(clips);
         }
     }
+    /// From the first of its clips to the end of the last.
+    fn range(&self, source: &Project) -> Option<(f32, f32)> {
+        let clips = source.tracks.iter().flat_map(|t| &t.clips);
+        let (start, end) = clips
+            .filter(|c| self.ids.contains(&c.id.0))
+            .fold((MAX_BEATS, 0_f32), |(a, b), c| {
+                (a.min(c.start), b.max(c.end()))
+            });
+        (end > start).then_some((start, end))
+    }
     // Retain routing, automation and effects. Stable IDs survive track reordering.
     fn song(&self, source: &Project) -> Option<Project> {
+        let (start, end) = self.range(source)?;
         let mut song = source.clone();
-        let mut start = MAX_BEATS;
-        let mut end = 0_f32;
         for t in &mut song.tracks {
             t.clips.retain(|c| self.ids.contains(&c.id.0));
-            for c in &t.clips {
-                start = start.min(c.start);
-                end = end.max(c.end());
-            }
-        }
-        if end <= start {
-            return None;
         }
         song.repeat = self.looping;
         song.loop_start = start;
@@ -172,6 +174,7 @@ impl Studio {
             return;
         };
         self.open_player();
+        self.split_played();
         let Some(player) = &self.player else { return };
         self.scrubbing = None;
         self.playing = true;
@@ -182,6 +185,7 @@ impl Studio {
         self.section = Some(section);
     }
     pub(super) fn refresh_playback(&mut self) {
+        self.invalidate_media();
         if !self.playing {
             return;
         }
@@ -207,6 +211,15 @@ impl Studio {
             }
         }
     }
+    /// The beats that play over and over: a section, or the song's loop.
+    pub(super) fn repeated(&self) -> Option<(f32, f32)> {
+        let p = &self.project;
+        match &self.section {
+            Some(s) if s.looping => s.range(s.version.as_deref().unwrap_or(p)),
+            Some(_) => None,
+            None => p.repeat.then_some((p.loop_start, p.loop_end)),
+        }
+    }
     pub(super) fn sync(&self) {
         if let Some(player) = &self.player {
             player.update(self.compared_song(), self.beat, self.playing)
@@ -216,6 +229,7 @@ impl Studio {
         self.scrubbing.unwrap_or(self.beat)
     }
     pub fn seek(&mut self, beat: f32) {
+        self.split_played();
         self.ghost.listen_origin = None;
         self.library.dismiss_guest();
         self.section = None;

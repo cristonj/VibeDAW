@@ -65,7 +65,17 @@ The first time Vibe opens, it offers a two-minute look around: playing the demo,
 
 ### System playback controls
 
-Play a song in Vibe 0.14.0 or later to see its title and position in Windows media controls, Now Playing on Mac or a Linux player that supports MPRIS. You can pause and resume from your keyboard or headphones. **Next** and **Previous** move 15 seconds within the current project. Where the system shows a seek bar, drag it to jump to a different part of the song. Pausing keeps the controls available. Stop playback or switch projects to release them. Recording and clip previews stay separate.
+Play a song in Vibe 0.14.0 or later to see its title and position in Windows media controls, Now Playing on Mac or a Linux player that supports MPRIS. You can pause and resume from your keyboard or headphones. In the editor, **Next** and **Previous** move 15 seconds within the current project. In **Listen**, they change songs. Where the system shows a seek bar, drag it to jump to a different part of the song. Pausing keeps the controls available. Stop playback or switch projects to release them. Recording and clip previews stay separate.
+
+### Listen to saved songs
+
+Choose **File → Listen to playlists…** or **Projects → Listen**. Choose **New playlist**, name it and use **Add songs…** to select saved Vibe projects. Click a title to start there. The arrows change the order and **×** removes a song from the list. Your files stay on disk. **Shuffle** replaces the queue with a shuffled copy, keeping the original playlist in order.
+
+![Desktop player with a saved playlist, controls to skip or seek, and Match loudness](../site/playlists.webp)
+
+For a quick listen, open **Recent** and use the menu beside a project to **Listen now** or **Add to queue**. Close Projects to keep listening from the footer. Playing a song in the editor takes the speakers back. The player reads the saved version and plays it through once, even if you left a loop on.
+
+Enable **Match loudness** to hear songs at a comparable level from the next song. Vibe renders each mix before playing it, so the first note may take a moment. Turn matching off for songs over 15 minutes. This setting leaves the project, mixer and exports alone.
 
 ### Where your work goes
 
@@ -177,6 +187,8 @@ Turn on **In key** and everything you draw or move lands in the song's key. Chor
 
 Plug in a MIDI keyboard, pads or a controller. It connects by itself, shows in the footer and plays the selected instrument track straight away. Press **Record** with that track selected to record its notes. Without a keyboard, right-click Record and choose **MIDI options…**, then play the computer keys from A through P. A starts on middle C. **Z** and **X** move the keys down or up an octave, **C** and **V** play softer or harder. On Linux, if Vibe says that MIDI devices are blocked, run `sudo usermod -aG audio $USER` and restart the computer.
 
+**Forgot to press Record?** Press **Shift+R** or right-click Record and choose **Keep last performance**. With the song playing, your MIDI notes land where you played them. If the song is looping, you get one pass. With playback stopped, the last phrase starts at the playhead. A four-second pause starts a new phrase. Vibe uses a separate track when needed to preserve existing notes or timing. Switching songs or starting a MIDI take clears the temporary performance. Undo removes the take.
+
 Choose a one- or two-bar count-in and optional timing snap to the piano grid. Snap moves where a note starts and keeps the length you played. For notes already there, **Keep** adds the take to them and **Replace** removes attacks and controller points in the recorded interval. Empty gaps get new MIDI clips. Press **Record**, then Space or **Stop & keep**. **Discard** leaves the song unchanged. If a device disconnects, plug it back in and it reconnects. The take captures velocity, bend, CC including sustain, channel pressure and per-note pressure. Input bend assumes a two-semitone range.
 
 ![MIDI notes and the velocity lane in the Last Light piano roll](../site/piano.webp)
@@ -184,6 +196,8 @@ Choose a one- or two-bar count-in and optional timing snap to the piano grid. Sn
 ![Step grid with a three-clap fill at the end of bar eight](../site/drums.webp)
 
 ### Mixer
+
+Right-click the speaker and choose **Mono** to check what survives on one speaker. An amber dot marks mono monitoring. Choose **Stereo** to switch back. The monitor changes what you hear through the speakers, leaving the stereo export and meter readings intact.
 
 Each channel has level, pan, mute and solo, plus low pass, drive, echo and space. Right-click the strip name and choose **Routing and sends**. Pick a bus for **Output**, route up to eight sends to buses and turn their level dials, or choose a **Sidechain** source and adjust the ducking amount and release. Vibe refuses routings that would loop back on themselves. Grab a fader by its cap to move it from its current level, or click the slot to jump. Drag an effects dial up or down, and hold **Shift** for finer adjustments. Double-click to return a fader to 0 dB, center a pan slider or reset a dial. Right-click any knob, fader or slider to reset it, type a value, copy or paste a value, or open its automation lane.
 
@@ -304,6 +318,7 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 | --- | --- |
 | **Space** / **Home** | Play or pause / stop, twice for bar 1 |
 | **R** / **C** | Record / turn the loop on or off |
+| **Shift+R** | Keep the last performance from a connected MIDI instrument |
 | **K** | Turn the metronome on or off |
 | **PageUp** / **PageDown** | Back / forward one bar |
 | **Shift+PageUp** / **Shift+PageDown** | Previous / next section |
@@ -350,7 +365,9 @@ Vibe suggests music only in the part you’re editing. A phrase can run for seve
 
 Drag a marquee across clips, then drag their bodies to move them together or either edge to trim them. Hold **Alt** while moving to copy. Press **S** to split at the playhead. Right-click a clip and open **Arrange** to glue compatible clips, group them, crossfade adjacent audio, or render a bounce. Moving audio into an overlap creates a crossfade. **Duplicate as linked** shares content across copies. Look for the chain mark. **Make unique** detaches a copy. **Takes** collects alternative performances and lets you choose or flatten them.
 
-Drag along the bottom edge of the ruler to set and enable a loop. Shift-drag anywhere on the ruler to select whole bars without changing playback. Choose **Bars → Loop selected bars** to loop that range or **Clear selection** to remove the highlight. Cue receives the selected bars, tracks, clips and notes as context and can still work on the whole song. For more actions, open **Bars > Time selection and song tools**. Cut, copy, duplicate, delete, insert empty bars, loop or export the range as a WAV. Paste starts at the playhead. Enable **Ripple** to move later material with the edit. Without a time selection these commands use the loop bounds.
+Drag along the bottom edge of the ruler to set and enable a loop. Shift-drag anywhere on the ruler to select whole bars without changing playback. Choose **Bars → Loop selected bars** to loop that range or **Clear selection** to remove the highlight. Cue receives the selected bars, tracks, clips and notes as context and can still work on the whole song. For more actions, open **Bars > Time selection and song tools**. Cut, copy, duplicate, delete, insert empty bars, loop or export the range as a WAV. Paste starts at the playhead. Enable **Ripple** to move later material with the edit. Without a time selection these commands use the loop bounds. Tempo changes and automation follow whole-song edits. Track-only edits keep the master lane in place.
+
+To try a longer arrangement, select a few bars or set a loop. Choose **Bars → Build a song from this loop**. Vibe previews new sections after your existing material. Press **Alt+P** to listen, **Esc** to dismiss or **Tab** to accept. Acceptance turns off repeat so you can hear the new sections. One Undo brings back the original arrangement and loop.
 
 In the same menu, enable **Tempo and key lane**. Double-click to add a tempo and type its BPM, or double-click a point to type a new one. Drag a point to change its time and BPM, holding **Shift** for tenths. Right-click it for a ramp or deletion. Right-click the lane to set a key from there on. Drag a cue to move it, double-click to jump, or right-click to rename or delete it. **Find and replace** looks through track names, clip names and lyrics, or for a note such as F#3. **Enter** goes to the next match and **Shift+Enter** to the previous one. **Check song** lists possible problems. Click a result to jump to its track and bar.
 
@@ -359,6 +376,8 @@ The song key sits above the arrangement. Pick a root and a scale, or type a key 
 Click a track name to select the track. **Delete** then removes it, and Undo brings it back. Drag a track name to reorder. A line shows where it will land. Right-click it for color, playback and duplication controls. Give consecutive tracks the same folder in **Track settings**. Click the folder header to fold it or use its mute and solo buttons.
 
 ### Edit a recording
+
+To edit a recorded phrase as MIDI, right-click the audio clip and choose **Turn into notes → Guitar**, **Another instrument** or **Drums**. Use a clear recording of one instrument. Unfreeze the source track first. A new instrument track holds the notes. The original recording stays in place, muted, so you can compare it or undo the conversion.
 
 Select an audio clip and open **Audio**. Use the magnifiers or drag the percentage for detail. On narrower screens, switch between Pitch & time, Level & fades and Loop. Click the arrows beside a value for small changes or drag the value for a larger change. Short amber ticks mark attacks and taller light ticks mark estimated beats. Double-click the waveform to pin a warp marker, drag it to retime the sound, or right-click to remove it. The upper handles set fades and the lower handles trim the clip. Enable **Loop region** to adjust the source boundaries and crossfade. Scroll down or expand the dock for more controls.
 
@@ -621,7 +640,7 @@ Press **Ctrl+Shift+O** or choose **File → Projects**. **Recent** keeps shortcu
 2. Choose **Copy code** and paste it into **Projects → Connect** on your other computer. Click **Link**. A code works once and expires after five minutes. Use **Pair a device** to generate another.
 3. Open any project from the list. Edits sync back to the host. **Save as** makes an independent local copy.
 
-There is nothing to share one by one. The host lists every project in `~/Music/Vibe Projects`, plus recent files you keep elsewhere, and new projects appear by themselves. Edits from a paired device go into the project file on the host. If that project is open there with no newer edits, it updates in place. **Undo** brings back the earlier version.
+There is nothing to share one by one. The host lists every project in `~/Music/Vibe Projects`, plus recent files you keep elsewhere. To keep a project listed after it leaves Recent, choose **Keep in Connect** in its Recent menu. Remove that pin from Recent or **Listen → More → Connect pins**. Adding a file to a desktop playlist alone does not share it. Edits from a paired device go into the project file on the host. If that project is open there with no newer edits, it updates in place. **Undo** brings back the earlier version.
 
 To move a project from a linked computer to the host, open it and choose **Share this project**. The host keeps those in `~/Music/Vibe Connect`.
 
@@ -633,13 +652,17 @@ Vibe remembers the link across restarts. The host must be online to open or sync
 
 The iPhone app is in testing and not on the App Store yet. Choose **Pair a device** on the hosting computer and scan the code in Vibe on your iPhone. Keep Vibe running on the computer. **Songs** lists projects on the computer, newest first. Search by name or tap **Recent** to sort alphabetically. Pull down to refresh.
 
-**Listen to a queue.** Tap **Play all** or **Shuffle** in Songs. Your computer renders each song with its instruments and effects. The first mix needs to finish loading before it starts. While you listen, the phone requests up to two more songs. A long render or a slow connection can leave a gap. Keep the host online.
+**Listen to your songs.** Tap the play icon beside a song to hear it without opening the editor. **Play all** follows the current search and sort order. **Shuffle** uses the same selection. Your computer renders each mix with its instruments and effects. While you listen, the phone prepares up to two more songs. Slow renders and connections can leave a gap. Use the Songs menu to enable **Match loudness** for future streams and new downloads. Update the host to Vibe 0.14.0 for matching and complete effect tails.
 
-**Make a playlist.** Choose **Playlists → New**, name the list, pick songs and tap **Done**. Use the arrows to reorder songs or tap a title to start there. A missing song stays visible and playback skips it. Removing a song from a playlist leaves the project on your computer. Playlists and cached mixes stay on this phone. Unlinking clears them.
+**Make a playlist.** Choose **Playlists → New**, name the list, pick songs and tap **Done**. Use the arrows to reorder songs or tap a title to start there. A missing song stays visible and playback skips it. Removing a song from a playlist leaves the project on your computer. Desktop and iPhone playlists are separate.
+
+**Take it offline.** With the computer online, open the menu beside a song or open a playlist and choose **Keep offline**. Wait for the downloads to finish. **Offline** shows saved mixes and their storage use. They play in airplane mode, even after restarting the app. You still need the host to edit, stream or update. If the computer has a newer version, use **Update offline copy** when you’re ready. A download keeps the loudness setting used to make it. Removing a download affects every playlist on this phone. Unlinking clears the phone’s downloads, playlists and drafts.
 
 Tap the player to see the queue, seek, skip or repeat one song or the whole list. You can also play, pause and skip songs on the Lock Screen or in Control Center. Opening a project closes the listening queue.
 
-<img src="../site/phone-listening.webp" width="292" alt="Now playing with a seek bar, previous and next controls, repeat and a three-song queue">
+**Leave a note while listening.** Tap **Note at** in Now Playing, type what you hear and choose **Add to draft**. The time and song stay fixed while you type. Vibe appends the note to the song’s unsent Cue draft. To review it, open the song and choose **Cue → Continue draft**. **Open song here** in Now Playing takes you into the editor at the current time. If the song has changed, the editor starts at the beginning.
+
+<img src="../site/phone-listening.webp" width="292" alt="Now playing with a timestamped note button, Open song here and a three-song queue">
 
 Open a song to see its arrangement. The phone can show a saved copy while it checks for changes. Once the arrangement is current you can edit while the computer prepares the mix. Tap **Play** at any time after that check. If the mix is still loading, the phone asks for a short passage from the playhead and switches to the full mix when it arrives. Tap the arrangement to seek. Drag it to look ahead. **Follow** picks up again when you press Play or bring the playhead back into view. Adjust levels, pan, mute and solo in **Mixer**. Open **Score** to read MIDI or choose a recording to have the computer write out the notes. The magnifiers zoom from 25% to 200%.
 

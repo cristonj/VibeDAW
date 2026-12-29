@@ -306,6 +306,54 @@ fn duplicated_clips_only_suggest_their_own_track() {
 }
 
 #[test]
+fn a_master_fade_explains_why_the_loop_cannot_be_extended() {
+    let mut d = Desk::new();
+    d.studio.selected_range = Some((8., 16.));
+    crate::edit::fade_out(&mut d.studio.project, 2).unwrap();
+    d.idle(2);
+    let before = d.studio.project.clone();
+    d.studio.build_from_loop(&d.ctx);
+    assert!(!d.settle());
+    d.idle(2);
+    assert!(
+        d.studio.last_status.contains("Master is silent at bar 9"),
+        "{}",
+        d.studio.last_status
+    );
+    assert_eq!(d.studio.project, before);
+    assert!(!d.studio.history.can_undo());
+}
+
+#[test]
+fn building_a_song_previews_the_exact_tab_edit_and_undo_restores_the_loop() {
+    let mut d = Desk::new();
+    d.studio.selected_range = Some((8., 16.));
+    d.studio.project.repeat = true;
+    d.idle(2);
+    let before = d.studio.project.clone();
+    d.studio.build_from_loop(&d.ctx);
+    assert!(d.settle());
+    assert_eq!(d.studio.project, before);
+    d.key(Key::Escape, Modifiers::NONE);
+    assert_eq!(d.studio.project, before);
+    assert!(d.studio.ghost.idea().is_none());
+    d.studio.build_from_loop(&d.ctx);
+    assert!(d.settle());
+    let idea = d.studio.ghost.idea().unwrap();
+    assert_eq!(idea.cues.len(), 5);
+    let (preview, _, end) = listen::mix(&before, idea).unwrap();
+    assert_eq!(end, 72.);
+    d.key(Key::Tab, Modifiers::NONE);
+    assert_eq!(d.studio.project, preview);
+    let selection = d.studio.selection();
+    d.studio
+        .history
+        .step(&mut d.studio.project, selection, false)
+        .unwrap();
+    assert_eq!(d.studio.project, before);
+}
+
+#[test]
 fn asking_past_the_end_writes_a_section_for_every_track() {
     let mut d = Desk::new();
     d.studio.dock = Dock::Mixer;

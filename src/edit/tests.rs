@@ -167,7 +167,10 @@ fn arrangement_and_lanes() -> Result<()> {
     assert_eq!(p.cues[1].start, 6.);
     assert!(p.keys.iter().any(|q| q.beat == 6. && q.key == "A minor"));
     ripple_bars(&mut p, 1, 1)?;
-    assert_eq!(p.tempo[0].beat, 6.);
+    // The inserted bar holds the opening tempo, then the old ramp begins.
+    assert_eq!(p.clock().bpm_at(4.), 120.);
+    assert_eq!(p.clock().bpm_at(5.), 130.);
+    assert_eq!(p.clock().bpm_at(6.), 140.);
     ripple_bars(&mut p, 1, -1)?;
     duplicate_tracks(&mut p, &[0], false)?;
     reorder_tracks(&mut p, &[1, 0])?;

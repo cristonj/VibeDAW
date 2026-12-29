@@ -260,6 +260,7 @@ impl Studio {
                 k.tend(&self.project, self.track);
             }
         }
+        self.remember_played();
     }
 }
 #[test]

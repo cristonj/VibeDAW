@@ -64,7 +64,7 @@ impl Ghost {
     pub(crate) fn end(&self) -> f32 {
         self.preview
             .iter()
-            .filter(|v| matches!(v.anchor, Anchor::Arrange { .. }))
+            .filter(|v| matches!(v.anchor, Anchor::Arrange { .. } | Anchor::Song { .. }))
             .flat_map(|v| &v.ideas)
             .flat_map(|s| &s.clips)
             .map(|(_, c)| c.end())

@@ -5,6 +5,7 @@ mod follow;
 mod hands;
 mod layout;
 mod listen;
+pub(crate) use listen::{Kind as HeardAs, notes as heard_notes};
 mod music;
 mod page;
 mod reading;

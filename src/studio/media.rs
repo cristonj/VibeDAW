@@ -1,5 +1,5 @@
 //! The OS owns the transport buttons. Only the UI thread touches the song.
-use super::{Context, Studio, ViewportCommand};
+use super::{Context, Studio, ViewportCommand, projects::listen::Command};
 use playwire::{Event, MediaControls, PlaybackState, PlayerConfig, Track};
 use std::{
     sync::mpsc::{self, Receiver},
@@ -10,7 +10,7 @@ pub(super) struct Session {
     tab: u64,
     events: Receiver<Event>,
     controls: Option<MediaControls>,
-    last: Option<(Instant, bool, f32)>,
+    last: Option<(Instant, bool, f64, Option<u64>)>,
 }
 
 impl Session {
@@ -44,6 +44,14 @@ impl Session {
 }
 
 impl Studio {
+    /// An edit can change the length, the displayed title or the tempo at a
+    /// paused playhead. Invalidate once per edit, not on every idle frame.
+    pub(super) fn invalidate_media(&mut self) {
+        if let Some(media) = &mut self.media {
+            media.last = None;
+        }
+    }
+
     fn allow_media(&self) -> bool {
         !self.recording.open
             && self.section.is_none()
@@ -65,6 +73,21 @@ impl Studio {
     }
 
     fn transport_event(&mut self, ctx: &Context, event: Event) {
+        if let Some(now) = self.projects.listening.now() {
+            let cmd = match event {
+                Event::Next => Command::Step(1),
+                Event::Previous => Command::Step(-1),
+                Event::Pause => Command::Pause(true),
+                Event::Play => Command::Pause(false),
+                Event::PlayPause => Command::Pause(now.playing),
+                Event::Stop => Command::Stop,
+                Event::SeekTo(at) => Command::Seek(at.as_secs_f64()),
+                Event::SeekBy(seconds) if seconds.is_finite() => Command::Seek(now.at + seconds),
+                Event::Raise => return ctx.send_viewport_cmd(ViewportCommand::Focus),
+                _ => return,
+            };
+            return self.projects.listening.request(cmd);
+        }
         let song = self.compared_song();
         let clock = song.clock();
         let now = clock.seconds(self.beat.into());
@@ -86,7 +109,8 @@ impl Studio {
     }
 
     pub(super) fn publish_playback(&mut self, ctx: &Context, frame: &eframe::Frame) {
-        if self.media.is_none() && !self.playing {
+        let queue = self.projects.listening.now();
+        if self.media.is_none() && !self.playing && queue.is_none() {
             return;
         }
         let tab = self.tab();
@@ -106,33 +130,46 @@ impl Studio {
         }
         // The OS interpolates while playing. Publish pauses and jumps immediately,
         // without walking every clip on every frame.
-        if let Some((then, playing, beat)) = session.last
-            && playing == self.playing
+        let playing = queue.as_ref().map_or(self.playing, |n| n.playing);
+        let cursor = queue.as_ref().map_or(self.beat as f64, |n| n.at);
+        let item = queue.as_ref().map(|n| n.id);
+        if let Some((then, running, last, previous)) = session.last
+            && playing == running
+            && item == previous
             && (if playing {
-                then.elapsed() < Duration::from_millis(500) && (beat - self.beat).abs() < 4.
+                then.elapsed() < Duration::from_millis(500) && (last - cursor).abs() < 4.
             } else {
-                beat == self.beat
+                last == cursor
             })
         {
             return;
         }
-        session.last = Some((Instant::now(), self.playing, self.beat));
-        let song = self.compared_song();
-        let clock = song.clock();
-        let end = clock.seconds(song.beats().into());
+        session.last = Some((Instant::now(), playing, cursor, item));
+        let (title, position, end) = if let Some(n) = queue {
+            (n.name, n.at, n.end)
+        } else {
+            let song = self.compared_song();
+            let clock = song.clock();
+            (
+                song.name.as_str(),
+                clock.seconds(self.beat.into()),
+                clock.seconds(song.beats().into()),
+            )
+        };
         let state = PlaybackState {
             track: Some(Track {
-                id: tab.to_string(),
-                title: if song.name.trim().is_empty() {
-                    "Untitled".into()
+                id: item.map_or_else(|| tab.to_string(), |id| format!("playlist-{id}")),
+                title: if title.trim().is_empty() {
+                    "Untitled"
                 } else {
-                    song.name.clone()
-                },
+                    title
+                }
+                .into(),
                 artists: vec!["Vibe".into()],
                 ..Default::default()
             }),
-            playing: self.playing,
-            position: Duration::from_secs_f64(clock.seconds(self.beat.into()).clamp(0., end)),
+            playing,
+            position: Duration::from_secs_f64(position.clamp(0., end)),
             duration: Some(Duration::from_secs_f64(end)),
             volume: 1.,
             ..Default::default()

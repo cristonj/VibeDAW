@@ -586,6 +586,7 @@ fn narrow_window_preserves_project_tempo_and_file_commands() {
             h.click("File");
             let menu = h.tick(vec![]);
             for item in [
+                "Listen to playlists…",
                 "Export audio…",
                 "Export MIDI…",
                 "Undo",

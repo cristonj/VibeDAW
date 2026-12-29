@@ -2,6 +2,7 @@ use super::*;
 use crate::{
     dsp::{analysis, tune::Tuning},
     edit,
+    studio::HeardAs,
 };
 use std::sync::{Arc, OnceLock};
 pub(crate) mod jobs;
@@ -54,6 +55,26 @@ impl Controls {
         }
     }
 }
+/// What was recorded decides how it is heard, so nothing is guessed.
+pub(crate) fn notes_menu(ui: &mut Ui, s: &Studio, ids: &[edit::ClipId]) {
+    let name = "Turn into notes";
+    if let Some(reason) = jobs::frozen(&s.project, ids) {
+        menu::item(ui, name, "", Some(&reason));
+        return;
+    }
+    context::submenu(ui, name, |ui| {
+        for (name, kind) in [
+            ("Guitar", HeardAs::Guitar),
+            ("Another instrument", HeardAs::Notes),
+            ("Drums", HeardAs::Hits),
+        ] {
+            if menu::clicked(ui, name) {
+                jobs::notes(s, ids, kind)
+            }
+        }
+        label(ui, "Works best on one clean instrument");
+    });
+}
 fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
     // These open a panel to adjust and hear them. The others start at once.
     let mut set = |ui: &mut Ui, tool: Tool| {
@@ -98,10 +119,13 @@ fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
             }
         });
     });
+    notes_menu(ui, s, ids);
     if menu::clicked(ui, "Write lyrics from vocal") {
         jobs::lyrics(s, ids.to_vec());
     }
-    if crate::stems::available() {
+    if let Some(reason) = jobs::frozen(&s.project, ids) {
+        menu::item(ui, "Split into stems", "", Some(&reason));
+    } else if crate::stems::available() {
         run(ui, "Split into stems", Tool::Stems);
     } else {
         ui.add_enabled(false, InkButton::new("Split into stems"))

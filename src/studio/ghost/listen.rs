@@ -72,6 +72,7 @@ impl Studio {
             self.stop();
         }
         self.open_player();
+        self.split_played();
         let Some(player) = &self.player else { return };
         self.ghost.listen_origin = Some(self.beat);
         self.producer.audition_end = None;

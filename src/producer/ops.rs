@@ -733,6 +733,11 @@ impl Op {
             }
             Op::Stems { track, clip } => {
                 let (i, j) = ids.clip(p, (track, clip))?;
+                ensure!(
+                    p.tracks[i].frozen.is_none(),
+                    "Unfreeze {} first",
+                    p.tracks[i].name
+                );
                 let c = p.tracks[i].clips[j].clone();
                 let s = p.samples[c.sample.context("Choose recorded audio")?].clone();
                 let stems = crate::stems::split(&s.frames, s.rate, cancel, &|_| {})?;

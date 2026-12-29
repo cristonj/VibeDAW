@@ -171,3 +171,118 @@ fn only_what_is_heard_makes_work_stale() {
     now.tracks[1].clips.pop();
     assert!(!Reads::Sources(vec![clip]).same(p, &now));
 }
+
+/// Four notes at 120 BPM, recorded, without the first beat of the recording.
+fn melody() -> (Studio, Context) {
+    let (mut s, ctx) = studio();
+    let mut keys = Track::new("Take", Sound::Keys);
+    let mut c = Clip::new("Take", 0., 6.);
+    for (n, pitch) in [60, 64, 67, 72].into_iter().enumerate() {
+        c.add(pitch, n as f32, 0.9, 0.8);
+    }
+    keys.clips.push(c);
+    let mut song = Project {
+        bpm: 120.,
+        tracks: vec![keys],
+        ..Default::default()
+    };
+    let frames = audio::render_range(&song, 0., 6., None, false, &|| false).unwrap();
+    let mut guitar = Track::new("Guitar", Sound::Audio);
+    let mut c = Clip::new("Riff", 4., 4.);
+    (c.sample, c.offset) = (Some(0), 0.5);
+    guitar.clips.push(c);
+    song.tracks = vec![guitar];
+    song.samples = vec![Sample::from_frames(frames, 48_000).unwrap()];
+    song.swing = 0.5;
+    s.project = song;
+    s.select(0, Some(0));
+    (s, ctx)
+}
+#[test]
+fn a_recording_becomes_notes_where_it_was_heard() {
+    use crate::studio::{Action, HeardAs, testkit};
+    let (mut s, ctx) = melody();
+    let before = s.project.clone();
+    let frame = |s: &mut Studio| {
+        testkit::run(s, &ctx, testkit::window(vec2(1000., 680.), 1., vec![]));
+    };
+    frame(&mut s);
+    jobs::notes(&s, &[(0, 0)], HeardAs::Notes);
+    while s.edits.borrow().busy() {
+        frame(&mut s);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(s.failure, None);
+    let [old, new] = &s.project.tracks[..] else {
+        panic!("one new track");
+    };
+    // The recording is as it was, and only its notes sound.
+    assert!(old.clips[0].muted && !new.clips[0].muted);
+    assert!(Arc::ptr_eq(&s.project.samples[0], &before.samples[0]));
+    assert_eq!(
+        (new.name.as_str(), new.sound),
+        ("Guitar notes", Sound::Keys)
+    );
+    let c = &new.clips[0];
+    assert_eq!((c.start, c.length), (4., 4.));
+    let there = |&(pitch, start): &(u8, f32)| {
+        let mut notes = c.notes.iter();
+        notes.any(|n| n.pitch == pitch && (n.start - start).abs() < 0.15)
+    };
+    let played = [(64, 0.), (67, 1.), (72, 2.)];
+    let found = played.iter().filter(|&n| there(n)).count();
+    assert!(found >= 2, "{:?}", c.notes);
+    // The song's swing is already in the playing.
+    assert_eq!(new.swing, Some(0.));
+    assert_eq!((s.track, s.clip), (1, Some(0)));
+    s.queue(Action::Undo);
+    frame(&mut s);
+    frame(&mut s);
+    assert!(s.project == before);
+    // A selection made meanwhile stays.
+    s.select(0, None);
+    jobs::notes(&s, &[(0, 0)], HeardAs::Notes);
+    s.select(0, Some(0));
+    drain(&mut s, &ctx);
+    assert_eq!((s.project.tracks.len(), s.track), (2, 0));
+}
+#[test]
+fn a_recording_without_clear_notes_is_left_alone() {
+    let (mut s, ctx) = studio();
+    s.project.samples = vec![Sample::from_frames(vec![[0.; 2]; 48_000], 48_000).unwrap()];
+    let before = s.project.clone();
+    // The MIDI clip beside it has nothing to hear.
+    let guitar = crate::studio::HeardAs::Guitar;
+    jobs::notes(&s, &[(0, 0), (1, 0)], guitar);
+    drain(&mut s, &ctx);
+    let why = s.failure.clone().unwrap();
+    assert!(why.contains("no clear notes in Take"), "{why}");
+    assert!(s.project == before);
+}
+#[test]
+fn a_recording_on_a_frozen_track_does_not_become_notes_that_sound_twice() {
+    let (mut s, ctx) = melody();
+    let kind = crate::studio::HeardAs::Notes;
+    let live = s.project.clone();
+    let mut print = live.clone();
+    edit::freeze(&mut print, 0, vec![[0.1; 2]; 48_000]).unwrap();
+    s.project = print.clone();
+    jobs::notes(&s, &[(0, 0)], kind);
+    assert!(!s.edits.borrow().busy());
+    let _ = ctx.run(RawInput::default(), |ctx| poll(ctx, &mut s));
+    assert_eq!(s.status, "Unfreeze Guitar first");
+    jobs::run(&s, vec![(0, 0)], jobs::Tool::Stems);
+    assert!(!s.edits.borrow().busy());
+    let _ = ctx.run(RawInput::default(), |ctx| poll(ctx, &mut s));
+    assert_eq!(s.status, "Unfreeze Guitar first");
+    // The same when the track is frozen while the work runs.
+    s.project = live;
+    jobs::notes(&s, &[(0, 0)], kind);
+    s.project = print.clone();
+    drain(&mut s, &ctx);
+    let why = s.failure.clone().unwrap();
+    assert!(why.ends_with("Unfreeze Guitar first"), "{why}");
+    assert!(s.project == print);
+    // It cannot be used anyway.
+    assert!(s.edits.borrow().held.as_ref().unwrap().clash);
+}

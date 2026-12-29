@@ -1085,7 +1085,7 @@ impl Studio {
             self.stop_browser();
         }
     }
-    fn stop_browser(&mut self) {
+    pub(super) fn stop_browser(&mut self) {
         let lib = &mut self.library;
         lib.pending = None;
         lib.found = None;

@@ -3,7 +3,8 @@ use super::{
     harmony::{Scale, carry, chords},
     *,
 };
-use crate::model::ObjectId;
+use crate::model::{Automation, AutomationTarget, ObjectId};
+use anyhow::ensure;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -27,6 +28,7 @@ struct Section {
 #[derive(Clone, Copy, PartialEq)]
 enum Treatment {
     Copy,
+    Verse,
     Turn,
     Lift,
     Strip,
@@ -254,6 +256,170 @@ pub fn sections(p: &Project, at: f32, until: Option<f32>, scope: Option<u64>) ->
     finish(out)
 }
 
+/// Mixer curves are monotone between points. Check both edges and any
+/// interior peaks, excluding a jump right at the next section's downbeat.
+fn volume_up(lanes: &Automation, base: f32, from: f32, to: f32) -> bool {
+    let Some(lane) = lanes
+        .active()
+        .find(|l| l.target == AutomationTarget::Volume)
+    else {
+        return base > -60.;
+    };
+    let first = lane.points.partition_point(|q| q.beat <= from);
+    lane.at(from) > -60.
+        || lane.at(to.next_down()) > -60.
+        || lane.points[first..]
+            .iter()
+            .take_while(|q| q.beat < to)
+            .any(|q| q.value > -60.)
+}
+
+/// Build a complete form after the last written bar. Unlike a continuation,
+/// this uses only the chosen loop, even when other tracks enter later.
+pub fn song_from_loop(p: &Project, from: f32, to: f32) -> anyhow::Result<Suggestion> {
+    let meter = &p.meter;
+    ensure!(
+        (0.0..to).contains(&from) && to <= MAX_BEATS,
+        "Choose a loop inside the song."
+    );
+    let first = meter.bar_at(from);
+    let bars = meter.bar_before(to) + 1 - first;
+    ensure!(
+        meter.bar_start(first) == from && meter.bar_start(first + bars) == to,
+        "Select whole bars to build a song from this loop."
+    );
+    let solo = p.tracks.iter().any(|t| t.solo && !t.disabled);
+    let live_solo = |t: &Track| t.solo && !t.disabled && !t.mute;
+    ensure!(
+        !solo || p.tracks.iter().any(live_solo),
+        "All soloed tracks are muted. Unmute one or turn off Solo."
+    );
+    // A soloed bus can make its inputs audible even without their own Solo.
+    let direct_solo = solo && !p.tracks.iter().any(|t| t.bus && live_solo(t));
+    let mut source = vec![];
+    for (i, t) in p.tracks.iter().enumerate() {
+        if !included(None, i, t) || t.frozen.is_some() {
+            continue;
+        }
+        for c in &t.clips {
+            if !c.muted && c.start < to && c.end() > from {
+                let mut part = crate::edit::clips::piece(p, c, c.start.max(from), c.end().min(to))?;
+                if part.sample.is_some() || !part.notes.is_empty() {
+                    part.link = None;
+                    part.group = None;
+                    source.push((i, part));
+                }
+            }
+        }
+    }
+    ensure!(
+        !source.is_empty(),
+        "Choose bars with music on an active, unfrozen track."
+    );
+    let mut form = markers(p);
+    let written = p
+        .cues
+        .iter()
+        .map(|c| c.end().unwrap_or(c.start))
+        .fold(to.max(p.beats()), f32::max);
+    let start = meter.bar_before(written) + 1;
+    let mut song = Suggestion {
+        title: "Song from loop".into(),
+        ..Default::default()
+    };
+    let plan = [
+        (Kind::Verse, Treatment::Verse),
+        (Kind::Chorus, Treatment::Copy),
+        (Kind::Break, Treatment::Strip),
+        (Kind::Chorus, Treatment::Lift),
+        (Kind::Outro, Treatment::Fade),
+    ];
+    let clock = p.clock();
+    for (index, (kind, how)) in plan.into_iter().enumerate() {
+        let target = start + index as u32 * bars;
+        let at = meter.bar_start(target);
+        let end = meter.bar_start(target + bars);
+        ensure!(
+            end <= MAX_BEATS,
+            "Choose a shorter loop to leave room for five sections."
+        );
+        ensure!(
+            (0..bars).all(|n| {
+                meter.signature_at(meter.bar_start(first + n))
+                    == meter.signature_at(meter.bar_start(target + n))
+            }),
+            "Choose a loop that matches the meter at bar {target}."
+        );
+        if !volume_up(&p.master_automation, p.master_db, at, end) {
+            let fix = if p.master_automation.active().next().is_some() {
+                "Adjust or bypass the master volume automation."
+            } else {
+                "Raise the master fader."
+            };
+            anyhow::bail!("Master is silent at bar {target}. {fix}");
+        }
+        let mut layer = source.clone();
+        for (_, c) in &mut layer {
+            c.id = ObjectId::new();
+            c.start = at + (c.start - from);
+        }
+        treat(p, &mut layer, at, end, bars, how);
+        ensure!(
+            !layer.is_empty(),
+            "Choose a loop with music earlier in the last section."
+        );
+        let enabled = |i: usize| !direct_solo || p.tracks[i].solo;
+        ensure!(
+            layer.iter().any(|(i, _)| enabled(*i)),
+            "Solo silences the new section at bar {target}. Turn off Solo and try again."
+        );
+        for (_, c) in &mut layer {
+            if c.sample.is_some() {
+                let db = match kind {
+                    Kind::Verse => -2.,
+                    Kind::Break => -5.,
+                    Kind::Outro => -3.,
+                    _ => 0.,
+                };
+                c.gain_db = (c.gain_db + db).max(-60.);
+                if kind == Kind::Outro && c.end() == end {
+                    c.fade_out = c
+                        .fade_out
+                        .max(clock.span(c.start.into(), end.into()) as f32 * 0.75);
+                }
+            }
+        }
+        ensure!(
+            layer.iter().any(|(i, c)| {
+                let t = &p.tracks[*i];
+                enabled(*i)
+                    && (c.sample.is_none() || c.gain_db > -60.)
+                    && volume_up(&t.automation, t.volume_db, c.start, c.end())
+            }),
+            "The new section at bar {target} is silent. Check track volume, fades and clip gain."
+        );
+        song.clips.extend(layer);
+        if !p.cues.iter().any(|q| !q.lyric && q.start == at) {
+            let text = label(&form, kind);
+            song.cues.push(Cue::new(at, text.clone(), false));
+            form.push(Section {
+                kind,
+                text,
+                start: at,
+                end,
+            });
+        }
+    }
+    // Do not offer a preview that Tab cannot commit at a project limit.
+    let mut draft = p.clone();
+    for (i, c) in &song.clips {
+        draft.tracks[*i].clips.push(c.clone());
+    }
+    draft.cues.extend(song.cues.iter().cloned());
+    draft.validate()?;
+    Ok(song)
+}
+
 fn included(scope: Option<u64>, i: usize, t: &Track) -> bool {
     !t.mute && !t.disabled && !t.bus && scope.is_none_or(|s| i < 64 && s >> i & 1 == 1)
 }
@@ -311,11 +477,31 @@ fn stage(
             out.push((i, c));
         }
     }
+    treat(p, &mut out, at, end, bars as u32, how);
+    out
+}
+
+fn treat(p: &Project, out: &mut Vec<(usize, Clip)>, at: f32, end: f32, bars: u32, how: Treatment) {
+    let meter = &p.meter;
+    let target = meter.bar_at(at);
     let sound = |i: usize| p.tracks[i].sound;
     match how {
         Treatment::Copy => {}
+        Treatment::Verse => {
+            // Start with the rhythm section. With only melodic or recorded
+            // layers, introduce one part before the chorus brings in the rest.
+            let rhythm = |i| matches!(sound(i), Sound::Drums | Sound::Bass);
+            if out.iter().any(|(i, _)| rhythm(*i)) {
+                out.retain(|(i, _)| rhythm(*i));
+            } else if let Some(&(first, _)) = out.first() {
+                out.retain(|(i, _)| *i == first);
+            }
+            for n in out.iter_mut().flat_map(|(_, c)| &mut c.notes) {
+                n.velocity *= 0.92;
+            }
+        }
         Treatment::Turn | Treatment::Lift => {
-            for (i, c) in &mut out {
+            for (i, c) in out.iter_mut() {
                 if how == Treatment::Lift {
                     for n in &mut c.notes {
                         n.velocity = (n.velocity * 1.1).min(1.);
@@ -341,9 +527,9 @@ fn stage(
             if out.iter().any(|(i, _)| !lead(sound(*i))) {
                 out.retain(|(i, _)| !lead(sound(*i)));
             }
-            let half = meter.bar_start(target + (bars as u32).div_ceil(2));
+            let half = meter.bar_start(target + bars.div_ceil(2));
             out.retain(|(i, c)| sound(*i) != Sound::Drums || c.start < half);
-            for (i, c) in &mut out {
+            for (i, c) in out.iter_mut() {
                 if sound(*i) == Sound::Drums && c.end() > half {
                     let length = half - c.start;
                     crop(c, length);
@@ -356,7 +542,6 @@ fn stage(
         }
     }
     out.retain(|(_, c)| c.sample.is_some() || !c.notes.is_empty());
-    out
 }
 
 /// Move the material inside a range. Clip edges outside it are cut off.
@@ -497,6 +682,138 @@ mod tests {
         }
         p.cues.extend(s.cues.iter().cloned());
         p.validate().unwrap();
+    }
+
+    #[test]
+    fn loop_song_checks_each_section_and_respects_bypass_and_fade_ins() {
+        use crate::model::{AutomationPoint, Curve};
+        let mut p = Project::demo();
+        let volume = AutomationTarget::Volume;
+        let hold = |beat, value| AutomationPoint {
+            beat,
+            value,
+            curve: Curve::Hold,
+        };
+        let lane = p.master_automation.lane_mut(volume);
+        // The second new section is silent until the next downbeat.
+        lane.points = vec![hold(32., 0.), hold(40., -60.), hold(48., 0.)].into();
+        let make = |p: &Project| song_from_loop(p, 8., 16.);
+        assert!(make(&p).unwrap_err().to_string().contains("bar 11"));
+        p.master_automation.lane_mut(volume).bypass = true;
+        assert!(make(&p).is_ok());
+        let lane = p.master_automation.lane_mut(volume);
+        lane.bypass = false;
+        lane.points[1].curve = Curve::Linear;
+        lane.points.insert(2, hold(44., -3.));
+        lane.points.insert(3, hold(46., -60.));
+        assert!(make(&p).is_ok());
+    }
+
+    #[test]
+    fn loop_song_flags_muted_solos_and_faded_verse_tracks() {
+        let mut p = Project::demo();
+        p.tracks[0].solo = true;
+        p.tracks[0].mute = true;
+        let make = |p: &Project| song_from_loop(p, 8., 16.).unwrap_err().to_string();
+        assert!(make(&p).contains("muted"));
+        p.tracks[0].mute = false;
+        assert!(make(&p).contains("Solo"));
+        p.tracks[0].solo = false;
+        for i in [1, 2] {
+            p.tracks[i]
+                .automation
+                .lane_mut(AutomationTarget::Volume)
+                .points
+                .push(crate::model::AutomationPoint::new(32., -60.));
+        }
+        assert!(make(&p).contains("track volume"));
+    }
+
+    #[test]
+    fn loop_song_keeps_later_music_and_reuses_the_songs_marker_names() {
+        let mut p = Project::demo();
+        p.cues.push(Cue::new(32., "Verse 2", false));
+        let before = p.clone();
+        let s = song_from_loop(&p, 8., 16.).unwrap();
+        assert_eq!(
+            s.cues.iter().map(|q| q.text.as_str()).collect::<Vec<_>>(),
+            ["Hook", "Break", "Hook", "Outro"]
+        );
+        assert!(
+            s.clips
+                .iter()
+                .all(|(_, c)| c.start >= 32. && c.end() <= 72.)
+        );
+        let tracks = |at: f32| {
+            s.clips
+                .iter()
+                .filter(|(_, c)| c.start >= at && c.start < at + 8.)
+                .map(|(i, _)| *i)
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(tracks(32.), tracks(48.));
+        assert!(tracks(40.).len() > tracks(32.).len());
+        assert_eq!(tracks(40.), tracks(56.));
+        apply(&mut p, &s);
+        assert_eq!(&p.cues[..before.cues.len()], &before.cues[..]);
+        for (old, new) in before.tracks.iter().zip(&p.tracks) {
+            assert_eq!(&new.clips[..old.clips.len()], &old.clips[..]);
+            for c in &new.clips[old.clips.len()..] {
+                assert!(old.clips.iter().all(|o| o.id.0 != c.id.0));
+                assert!(c.link.is_none() && c.group.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn loop_song_takes_the_correct_audio_offset_and_fades_the_last_return() {
+        let mut p = Project {
+            bpm: 120.,
+            ..Default::default()
+        };
+        let sample = crate::files::Sample::from_frames(vec![[0.1; 2]; 192000], 48000).unwrap();
+        p.samples.push(sample);
+        let mut track = Track::new("Vocal", Sound::Audio);
+        let mut c = Clip::new("Take", 0., 8.);
+        c.sample = Some(0);
+        track.clips.push(c);
+        p.tracks.push(track);
+        let song = song_from_loop(&p, 4., 8.).unwrap();
+        assert_eq!(song.clips.len(), 5);
+        assert!(
+            song.clips
+                .iter()
+                .all(|(_, c)| c.offset == 2. && c.sample == Some(0))
+        );
+        assert!(song.clips[0].1.gain_db < song.clips[1].1.gain_db);
+        assert!(song.clips[4].1.fade_out > 0.);
+        apply(&mut p, &song);
+        assert_eq!(p.tracks[0].clips[0].offset, 0.);
+        assert_eq!(p.samples.len(), 1);
+    }
+
+    #[test]
+    fn loop_song_uses_real_bars_and_keeps_the_slice_of_a_held_note() {
+        let mut p = Project::default();
+        p.set_meter(1, Some(crate::model::Signature::new(7, 8)))
+            .unwrap();
+        let mut track = Track::new("Pad", Sound::Pad);
+        let mut c = Clip::new("Held", 0., 7.);
+        c.add(60, 1., 6., 0.8);
+        track.clips.push(c);
+        p.tracks.push(track);
+        let s = song_from_loop(&p, 3.5, 7.).unwrap();
+        assert_eq!(s.bars(&p), 5);
+        for (index, (_, c)) in s.clips.iter().enumerate() {
+            assert_eq!(c.start, 7. + 3.5 * index as f32);
+            assert_eq!(c.notes[0].start, 0.);
+            assert_eq!(c.notes[0].duration, 3.5);
+        }
+        assert!(song_from_loop(&p, 1., 7.).is_err());
+        assert!(song_from_loop(&p, 7., 10.5).is_err());
+        p.set_meter(5, Some(crate::model::Signature::new(4, 4)))
+            .unwrap();
+        assert!(song_from_loop(&p, 3.5, 7.).is_err());
     }
 
     #[test]

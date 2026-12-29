@@ -36,7 +36,7 @@ pub(crate) fn beat(k: &Clock, c: &Clip, s: f32) -> f32 {
         k.beat(k.seconds(c.start.into()) + f64::from(d * c.time.stretch)) as f32
     }
 }
-pub(super) fn piece(p: &Project, c: &Clip, a: f32, b: f32) -> Result<Clip> {
+pub(crate) fn piece(p: &Project, c: &Clip, a: f32, b: f32) -> Result<Clip> {
     range(a, b)?;
     ensure!(
         b - a >= 0.01,

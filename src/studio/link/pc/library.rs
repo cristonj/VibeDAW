@@ -133,6 +133,7 @@ impl Library {
         {
             paths.push(entry.path());
         }
+        paths.extend(crate::studio::projects::listen::pins(home));
         let recent = files::read_limited(&home.join(".vibe/recent.json"), 1 << 20);
         if let Ok(recent) = recent
             && let Ok(recent) = serde_json::from_slice::<Vec<PathBuf>>(&recent)
@@ -316,7 +317,7 @@ impl Library {
     }
 }
 use crate::{
-    audio::{EXPORT_RATE, render_range},
+    audio::{EXPORT_RATE, match_loudness, render_mix, render_range},
     model::Project,
 };
 
@@ -334,16 +335,18 @@ impl Previews {
     }
 }
 /// Finished audio in the best format the device says it can play.
-fn sound(cmd: &Value, revision: &Value, frames: &[[f32; 2]]) -> Result<Vec<u8>> {
+fn sound(cmd: &Value, revision: &Value, frames: &[[f32; 2]], matched: bool) -> Result<Vec<u8>> {
     let (format, bytes) = if flac(cmd) {
         ("flac", files::flac::encode(frames, EXPORT_RATE)?)
     } else {
         ("wav", wav(frames)?)
     };
     let audio = base64::engine::general_purpose::STANDARD.encode(bytes);
-    encode(
-        json!({"type":"result","revision":revision,"format":format,"rate":EXPORT_RATE,"channels":2,"audio":audio}),
-    )
+    let mut reply = json!({"type":"result","revision":revision,"format":format,"rate":EXPORT_RATE,"channels":2,"audio":audio});
+    if matched {
+        reply["loudnessMatched"] = json!(true);
+    }
+    encode(reply)
 }
 fn flac(cmd: &Value) -> bool {
     cmd["accept"]
@@ -602,7 +605,10 @@ impl Library {
             revision == cmd["revision"],
             "The song changed. Refresh the project list."
         );
-        let key = format!("{id}/{}", flac(cmd));
+        // Editors loop at the exact boundary. Listening keeps the release of the last note.
+        let listening = cmd["listening"] == true;
+        let matched = listening && cmd["matchLoudness"] == true;
+        let key = format!("{id}/{}/{listening}/{matched}", flac(cmd));
         if let Some(data) = cache.get(&key, &revision) {
             return Ok(data);
         }
@@ -616,8 +622,15 @@ impl Library {
             p.clock().seconds(end.into()) <= PREVIEW_SECONDS,
             "Phone previews stop at 15 minutes. Export this song on the computer."
         );
-        let frames = render_range(&p, 0., end, None, true, &|| false)?;
-        let data = sound(cmd, &revision, &frames)?;
+        let mut frames = if listening {
+            render_mix(&p, end, PREVIEW_SECONDS, &|| false)?
+        } else {
+            render_range(&p, 0., end, None, true, &|| false)?
+        };
+        if matched {
+            match_loudness(&mut frames, EXPORT_RATE);
+        }
+        let data = sound(cmd, &revision, &frames, matched)?;
         cache.0.retain(|(k, _, _)| *k != key);
         while !cache.0.is_empty()
             && cache.0.iter().map(|e| e.2.len()).sum::<usize>() + data.len() > PREVIEW_CACHE
@@ -859,10 +872,95 @@ impl Library {
             true,
             &|| false,
         )?;
-        let data = sound(cmd, revision, &frames)?;
+        let data = sound(cmd, revision, &frames, false)?;
         cache.0 = vec![(key, revision.clone(), data.clone())];
         Ok(data)
     }
+}
+
+#[test]
+fn phone_preview_keeps_tail_and_separates_loudness_matched_cache() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let library = Library::at(tmp.path().into());
+    let id = format!("{:032x}", 9);
+    let mut p = Project {
+        bpm: 120.,
+        ..Default::default()
+    };
+    let mut track = crate::model::Track::new("Keys", crate::model::Sound::Keys);
+    track.volume_db = -9.;
+    track.space = 0.7;
+    let mut clip = crate::model::Clip::new("Phrase", 0., 4.);
+    for beat in [0., 1., 2., 3.] {
+        clip.add(60, beat, 0.8, 0.8);
+    }
+    track.clips.push(clip);
+    p.tracks.push(track);
+    files::save(&p, &library.path(&id)?)?;
+    let revision = library.read(&id)?.0["revision"].clone();
+    let previews = Mutex::new(Previews::default());
+
+    let decode_wav = |bytes: &[u8]| -> Result<(Value, Vec<[f32; 2]>)> {
+        let reply: Value = serde_json::from_slice(bytes)?;
+        let raw = base64::engine::general_purpose::STANDARD
+            .decode(reply["audio"].as_str().context("Missing audio")?)?;
+        let mut reader = hound::WavReader::new(raw.as_slice())?;
+        let samples: Vec<i16> = reader.samples::<i16>().collect::<hound::Result<_>>()?;
+        let frames = samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| [c[0] as f32 / 32767., c[1] as f32 / 32767.])
+            .collect();
+        Ok((reply, frames))
+    };
+
+    let editor = json!({"revision": revision});
+    let (_, loop_frames) = decode_wav(&library.preview(&id, &editor, &previews)?)?;
+    assert_eq!(loop_frames.len(), EXPORT_RATE as usize * 2);
+    // Listening includes the 2-second desktop reverb tail and leaves loudness unmatched.
+    let raw_cmd = json!({"revision": revision, "listening":true});
+    let (raw_reply, raw_frames) = decode_wav(&library.preview(&id, &raw_cmd, &previews)?)?;
+    assert!(raw_reply.get("loudnessMatched").is_none());
+    assert_eq!(raw_frames.len(), EXPORT_RATE as usize * 4);
+    let tail_peak = raw_frames[EXPORT_RATE as usize * 2..]
+        .iter()
+        .flatten()
+        .map(|s| s.abs())
+        .fold(0f32, f32::max);
+    assert!(tail_peak > 1e-4, "expected audible reverb tail");
+    let raw_lufs = crate::dsp::analysis::levels(&raw_frames, EXPORT_RATE)
+        .lufs
+        .unwrap();
+
+    // Listening preview with matchLoudness lifts toward -14 LUFS and sets loudnessMatched.
+    let matched_cmd = json!({"revision": revision, "listening":true, "matchLoudness": true});
+    let (matched_reply, matched_frames) =
+        decode_wav(&library.preview(&id, &matched_cmd, &previews)?)?;
+    assert_eq!(matched_reply["loudnessMatched"], true);
+    assert_eq!(matched_frames.len(), raw_frames.len());
+    let matched_levels = crate::dsp::analysis::levels(&matched_frames, EXPORT_RATE);
+    assert!(matched_levels.lufs.unwrap() > raw_lufs + 1.);
+    assert!(matched_levels.true_peak_dbfs.unwrap() <= -1.);
+
+    // Cache keys stay separate: raw request still returns raw audio without loudnessMatched.
+    let (raw_again, raw_again_frames) = decode_wav(&library.preview(&id, &raw_cmd, &previews)?)?;
+    assert!(raw_again.get("loudnessMatched").is_none());
+    assert_eq!(raw_again_frames, raw_frames);
+
+    // Snippets keep exact clipped range semantics without tail or loudness matching.
+    let snippet_cmd = json!({
+        "revision": revision,
+        "track": null,
+        "from": 0.0,
+        "to": 1.0,
+        "version": "current",
+        "matchLoudness": true
+    });
+    let (snip_reply, snip_frames) = decode_wav(&library.snippet(&id, &snippet_cmd)?)?;
+    assert!(snip_reply.get("loudnessMatched").is_none());
+    assert_eq!(snip_frames.len(), EXPORT_RATE as usize);
+    Ok(())
 }
 
 #[test]

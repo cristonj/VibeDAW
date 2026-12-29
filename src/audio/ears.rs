@@ -153,11 +153,14 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
     out: &devices::Opened,
     mut hearing: Listening,
     gauge: Arc<Gauge>,
-) -> Result<cpal::Stream> {
+) -> Result<cpal::Stream>
+where
+    f32: FromSample<T>,
+{
     let channels = out.config.channels as usize;
     let rate = out.config.sample_rate.0;
     let pair = out.pair;
-    let mut mute = Mute::new(rate);
+    let mut monitor = Monitor::new(rate);
     let fail = gauge.clone();
     let mut whole = 0;
     // Longer than any device asks for at once. Larger requests go in parts.
@@ -183,7 +186,7 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
             }
             let behind = hearing.waiting() + ahead;
             gauge.behind.store(behind.to_bits(), Relaxed);
-            mute.apply(buf, channels, muted());
+            monitor.apply(buf, channels, pair, muted(), is_mono());
         },
         move |_| fail.failed.store(true, Relaxed),
         None,
