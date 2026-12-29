@@ -1,11 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  appendMixNote,
   appendSnippet,
   mentionChunks,
   mergeThread,
   openingText,
 } from "../src/drafts.ts";
+
+test("mix notes preserve an unsent request and the time of each tap", () => {
+  const original = "Keep the lead\nMove the kick";
+  const one = appendMixNote(original, 102.91, "  Bass up  ");
+  assert.equal(one, original + "\n[1:42] Bass up");
+  assert.equal(appendMixNote(one, 5, "   "), one);
+  assert.equal(appendMixNote(one, 122, "Fade"), one + "\n[2:02] Fade");
+  assert.equal(appendMixNote("", -0.1, "Pickup"), "[0:00] Pickup");
+});
 
 test("openingText and appendSnippet handle blank drafts and spacing cleanly", () => {
   assert.equal(openingText("   ", "@Bass "), "@Bass ");

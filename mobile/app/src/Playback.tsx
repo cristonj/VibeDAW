@@ -9,7 +9,7 @@ import { ListeningSheet } from "./ListeningSheet";
 import { IconPause, IconPlay, IconSkipForward } from "./icons";
 import { IconButton, Txt, s } from "./ui";
 import { c, tabular } from "./theme";
-import type { Song } from "./state";
+import type { Item, Song } from "./state";
 
 const EMPTY: Song = {
   id: "",
@@ -34,7 +34,7 @@ type PlaybackValue = Mix & {
   /** Bars that repeat instead of the whole song. */
   range?: Loop;
   setLoop: (on: boolean, range?: Loop) => void;
-  bind: (song: Song, verified: boolean) => void;
+  bind: (song: Song, verified: boolean, at?: number) => void;
 };
 
 // Dictation only needs pause. Keep the microphone off the playhead clock.
@@ -52,6 +52,7 @@ const PlaybackContext = createContext<PlaybackValue | null>(null);
 export function PlaybackProvider({ children }: { children: React.ReactNode }) {
   const [song, setSong] = useState<Song | null>(null);
   const [verified, setVerified] = useState(false);
+  const [initial, startAt] = useState(0);
   const [{ loop, range }, repeat] = useState<{ loop: boolean; range?: Loop }>({
     loop: false,
   });
@@ -62,7 +63,13 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
   const id = song?.id;
   // Bars from one song mean nothing in another.
   React.useEffect(() => repeat({ loop: false }), [id]);
-  const mix = useMix(song ?? EMPTY, verified && song !== null, loop, range);
+  const mix = useMix(
+    song ?? EMPTY,
+    verified && song !== null,
+    loop,
+    range,
+    initial,
+  );
   const listening = useListening(() => {
     mix.pause();
     setSong(null);
@@ -72,8 +79,9 @@ export function PlaybackProvider({ children }: { children: React.ReactNode }) {
   // The library does not need to redraw all its rows with the progress bar.
   const commands = React.useMemo(() => ({ play, close }), [play, close]);
   const bind = useCallback(
-    (next: Song, isVerified: boolean) => {
+    (next: Song, isVerified: boolean, at = 0) => {
       close();
+      startAt(at);
       setSong((prev) =>
         prev &&
         prev.id === next.id &&
@@ -114,7 +122,11 @@ export function usePause() {
 }
 
 /** Persistent bottom mini-player shown outside the Song screen while a track is loaded. */
-export function MiniPlayer({ onOpen }: { onOpen: (song: Song) => void }) {
+export function MiniPlayer({
+  onOpen,
+}: {
+  onOpen: (song: Item, startTime?: number) => void;
+}) {
   const editor = usePlayback();
   const listener = useContext(NowPlaying)!;
   const [open, show] = useState(false);
@@ -218,7 +230,14 @@ export function MiniPlayer({ onOpen }: { onOpen: (song: Song) => void }) {
         </View>
       </View>
       {item && open && (
-        <ListeningSheet player={listener} dismiss={() => show(false)} />
+        <ListeningSheet
+          player={listener}
+          dismiss={() => show(false)}
+          openSong={(item, at) => {
+            show(false);
+            onOpen(item, at);
+          }}
+        />
       )}
     </View>
   );

@@ -1,22 +1,47 @@
 import React, { useState } from "react";
-import { View } from "react-native";
-import { call } from "./connect";
-import { icons, IconCopy, IconPencil } from "./icons";
+import { ActivityIndicator, View } from "react-native";
+import { call, demo } from "./connect";
+import type { Downloads } from "./useDownloads";
+import { icons, IconCopy, IconPencil, IconPlay } from "./icons";
 import { NameSheet } from "./NameSheet";
+import { formatBytes, type OfflineState } from "./offlineLibrary";
 import { copyName, type Item } from "./state";
-import { Button, IconButton, Menu, Notice, Sheet, Txt, explain, s } from "./ui";
+import {
+  Button,
+  IconButton,
+  Menu,
+  Notice,
+  Sheet,
+  Txt,
+  explain,
+  s,
+  type Action,
+} from "./ui";
 import { c } from "./theme";
 
-/** Rename, duplicate and delete for one song in the list. */
+/** Offline download management plus rename, duplicate and delete for one song. */
 export function SongMenu({
   item,
   names,
   reload,
+  canManage = true,
+  online = true,
+  offline,
+  busyOffline,
+  downloads,
+  onPlaySaved,
 }: {
   item: Item;
   names: string[];
   reload: () => Promise<void>;
+  canManage?: boolean;
+  online?: boolean;
+  offline?: OfflineState;
+  busyOffline: boolean;
+  downloads: Downloads;
+  onPlaySaved: (song: Item) => void;
 }) {
+  const { matchLoudness, transfer, keepSongs, removeSongs } = downloads;
   const [mode, set] = useState<"rename" | "copy" | "delete">(),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
@@ -24,7 +49,9 @@ export function SongMenu({
     set(undefined);
     fail("");
   };
-  const { id, revision } = item;
+  const live = offline?.live ?? item;
+  const { id, revision } = live;
+
   async function remove() {
     wait(true);
     fail("");
@@ -38,31 +65,100 @@ export function SongMenu({
       wait(false);
     }
   }
+
+  if (busyOffline) {
+    return (
+      <View
+        accessible
+        accessibilityLabel={`Updating offline copy of ${item.name}`}
+        style={{
+          width: 44,
+          height: 44,
+          alignItems: "center",
+          justifyContent: "center",
+        }}
+      >
+        <ActivityIndicator size="small" color={c.sky} />
+      </View>
+    );
+  }
+
+  const actions: Action[] = [];
+  if (!demo && offline) {
+    const { stale, saved, modeDiffers } = offline;
+    if (
+      online &&
+      offline.live &&
+      !transfer &&
+      (!saved || stale || modeDiffers)
+    ) {
+      const title = !saved
+        ? "Keep offline"
+        : stale
+          ? "Update offline copy"
+          : matchLoudness
+            ? "Redownload matched"
+            : "Redownload original";
+      actions.push({
+        id: "offline-keep",
+        title,
+        detail: matchLoudness
+          ? "Save with Match loudness"
+          : "Save at the original level",
+        icon: stale ? icons.Update : icons.Download,
+        on: () => void keepSongs([live], null),
+      });
+    }
+    if (saved && online && stale) {
+      actions.push({
+        id: "play-saved",
+        title: "Play saved copy",
+        detail: formatBytes(saved.bytes),
+        icon: IconPlay,
+        on: () => onPlaySaved(saved),
+      });
+    }
+    if (saved && !transfer) {
+      actions.push({
+        id: "offline-remove",
+        title: "Remove download",
+        detail: formatBytes(saved.bytes),
+        icon: icons.Trash,
+        on: () => removeSongs([id], null),
+      });
+    }
+  }
+
+  const editable = canManage && online && (!offline || !!offline.live);
+  if (editable) {
+    actions.push(
+      {
+        id: "rename",
+        title: "Rename",
+        icon: IconPencil,
+        on: () => set("rename"),
+      },
+      {
+        id: "copy",
+        title: "Duplicate",
+        icon: IconCopy,
+        on: () => set("copy"),
+      },
+      {
+        id: "delete",
+        title: "Delete",
+        icon: icons.Trash,
+        danger: true,
+        on: () => set("delete"),
+      },
+    );
+  }
+
+  if (!actions.length) return null;
+
   return (
     <>
-      <Menu
-        actions={[
-          {
-            id: "rename",
-            title: "Rename",
-            icon: IconPencil,
-            on: () => set("rename"),
-          },
-          {
-            id: "copy",
-            title: "Duplicate",
-            icon: IconCopy,
-            on: () => set("copy"),
-          },
-          {
-            id: "delete",
-            title: "Delete",
-            icon: icons.Trash,
-            danger: true,
-            on: () => set("delete"),
-          },
-        ]}
-      >
+      <Menu actions={actions}>
         {(open) => (
           <IconButton
             icon={icons.Ellipsis}
@@ -76,11 +172,11 @@ export function SongMenu({
         <NameSheet
           title="Rename song"
           label="Song name"
-          value={item.name}
+          value={live.name}
           action="Rename"
           close={close}
           save={async (name) => {
-            if (name !== item.name)
+            if (name !== live.name)
               await call({
                 type: "song.edit",
                 id,
@@ -95,7 +191,7 @@ export function SongMenu({
         <NameSheet
           title="Duplicate song"
           label="Name of the copy"
-          value={copyName(item.name, names)}
+          value={copyName(live.name, names)}
           action="Duplicate"
           close={close}
           save={async (name) => {
@@ -107,11 +203,11 @@ export function SongMenu({
       <Sheet open={mode === "delete"} locked={busy} close={close}>
         <View style={{ gap: 12 }}>
           <Txt role="title" weight="bold">
-            Delete {item.name}?
+            Delete {live.name}?
           </Txt>
           <Txt color={c.muted}>
-            It leaves the list on every device. The computer keeps the file in a
-            folder named Deleted songs, next to your other songs.
+            The computer moves this project to Deleted songs.
+            {offline?.saved ? " Your offline mix stays on this phone." : ""}
           </Txt>
           {!!error && <Notice message={error} />}
           <View style={s.row}>

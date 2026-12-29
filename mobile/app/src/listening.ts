@@ -25,7 +25,8 @@ type List = Pick<
 type Place = {
   kind: "song" | "wait";
   at: number;
-  note?: string;
+  /** Passed over on advance, absent for a direct selection. */
+  missed?: string[];
   retried?: boolean;
 };
 type Slot = Place | { kind: "next" } | { kind: "previous" };
@@ -46,10 +47,9 @@ const WINDOW = 32;
 const LOADING = "Loading…";
 
 /** Plays a queue through the native list, which the lock screen's buttons move
- * along by themselves. The list holds only songs that have loaded, then two
- * silences: Next from the last song lands on one and Previous from the first
- * wraps around to the other. Landing there says which song to load, and the
- * silence keeps iOS from suspending the app until it plays. */
+ * along by themselves. A silence at either end catches Previous and Next
+ * even in repeat-one, where iOS won't wrap. The silence keeps iOS from
+ * suspending the app until the song loads. */
 export function listening({
   list,
   silence,
@@ -77,13 +77,21 @@ export function listening({
     watch: ReturnType<typeof setTimeout> | undefined;
   const coming = new Map<string, Promise<AudioSource>>();
 
-  const key = (item: Item) => item.id + "/" + item.revision;
+  const key = (item: Item, refresh = false) =>
+    JSON.stringify([
+      item.id,
+      item.revision,
+      !!item.offline,
+      !!item.matchLoudness,
+      refresh,
+    ]);
   /** Skipping to a song that is already on its way joins that download. */
   function fetch(item: Item, refresh = false) {
-    const known = coming.get(key(item));
+    const id = key(item, refresh);
+    const known = coming.get(id);
     if (known) return known;
-    const mix = load(item, refresh).finally(() => coming.delete(key(item)));
-    coming.set(key(item), mix);
+    const mix = load(item, refresh).finally(() => coming.delete(id));
+    coming.set(id, mix);
     return mix;
   }
   function step(from: number, by: number) {
@@ -91,23 +99,32 @@ export function listening({
     if (at >= 0 && at < queue.length) return at;
     return repeat === "off" ? undefined : (at + queue.length) % queue.length;
   }
-  const first = () => slots[0] as Place;
-  const last = () => slots[slots.length - 3] as Place;
+  const first = () => slots[1] as Place;
+  const last = () => slots[slots.length - 2] as Place;
   const mode = () => (repeat === "one" ? "single" : "all");
   // A browser doesn't call a song loaded that it fetched ahead of time.
   const loaded = () => list.isLoaded || list.currentTime > 0;
+  function readIntent() {
+    if (list.playing) heard = wants = true;
+    // The lock screen, headphones or a call can pause without asking here.
+    else if (heard && loaded() && !list.isBuffering) heard = wants = false;
+  }
 
   function start(slot: Place, source = silence()) {
     clearTimeout(watch);
     // A browser reports each change at once. They mean nothing until the end.
     slots = [];
     list.clear();
-    for (const each of [source, silence(), silence()]) list.add(each);
-    slots = [slot, { kind: "next" }, { kind: "previous" }];
-    place = 0;
+    for (const each of [silence(), source, silence()]) list.add(each);
+    list.next();
     list.loop = mode();
+    slots = [{ kind: "previous" }, slot, { kind: "next" }];
+    place = 1;
     heard = halted = stopped = false;
-    if (wants) list.play();
+    if (wants) {
+      list.play();
+      heard = list.playing;
+    }
     if (slot.kind === "song") check(slot);
   }
   /** Fetches a song again when its file is gone. A newer mix replaces it. */
@@ -115,7 +132,8 @@ export function listening({
     clearTimeout(watch);
     watch = setTimeout(() => {
       if (slots[place] !== slot || !wants || loaded()) return;
-      if (!slot.retried) return void open(slot.at, true);
+      if (!slot.retried) return void open(slot.at, true, slot.missed);
+      if (skip(slot.at, slot.missed)) return;
       start({ kind: "wait", at: slot.at });
       stop("Couldn’t play " + queue[slot.at].name + ".");
     }, 3000);
@@ -128,10 +146,22 @@ export function listening({
     show(queue[index], "Couldn’t load");
     changed();
   }
-  async function open(at: number, retried = false) {
+  const skipped = (names?: string[]) =>
+    names?.length ? "Skipped " + names.join(", ") + ". Couldn’t load." : "";
+  // A direct selection stays put. On advance, try at most three songs and
+  // never circle a broken queue, even when only native playback fails.
+  const limit = () => Math.min(3, queue.length);
+  function skip(at: number, missed?: string[]) {
+    const next = step(at, 1);
+    if (!wants || !missed || next === undefined || missed.length + 1 >= limit())
+      return false;
+    void open(next, false, [...missed, queue[at].name]);
+    return true;
+  }
+  async function open(at: number, retried = false, missed?: string[]) {
     const token = ++run,
       item = queue[at],
-      hurried = Date.now() - opened < 500 && !coming.has(key(item));
+      hurried = Date.now() - opened < 500 && !coming.has(key(item, retried));
     opened = Date.now();
     filler = undefined;
     index = at;
@@ -146,40 +176,48 @@ export function listening({
       if (token !== run) return;
       const source = await fetch(item, retried);
       if (token !== run) return;
+      // A native command can arrive before its status event.
+      if (list.currentIndex !== place) return sync();
+      readIntent();
       loading = false;
-      start({ kind: "song", at, retried }, source);
+      error = skipped(missed);
+      start({ kind: "song", at, retried, missed }, source);
       show(item);
       changed();
       void fill();
     } catch (e) {
-      if (token === run) stop(e instanceof Error ? e.message : String(e));
+      if (token !== run) return;
+      if (list.currentIndex !== place) return sync();
+      readIntent();
+      if (skip(at, missed)) return;
+      stop(e instanceof Error ? e.message : String(e));
     }
   }
   /** Loads the next songs, one at a time. One that won't load is passed over
    * so it can't end the music, and gets another try when it comes up again. */
   async function fill() {
-    if (filler || slots[0]?.kind !== "song") return;
+    if (filler || first()?.kind !== "song") return;
     const mine = (filler = {});
     let from = last().at,
       missed: string[] = [];
     // Removing a past item restarts the current song on iOS. At the window
     // boundary Next opens a fresh list. Repeat-all can run for hours.
-    while (slots.length - 2 < WINDOW && slots.length - 3 - place < AHEAD && missed.length < 3) {
+    while (
+      slots.length - 2 < WINDOW &&
+      slots.length - 2 - place < AHEAD &&
+      missed.length < limit()
+    ) {
       const at = step(from, 1);
       if (at === undefined) break;
       from = at;
       try {
         const source = await fetch(queue[at]);
         if (mine !== filler) return;
-        const note = missed.length
-          ? "Skipped " + missed.join(", ") + ". Couldn’t load."
-          : undefined;
         // Add before removing, so there is always something left to land on.
-        const end = slots.length - 2;
-        for (const each of [source, silence(), silence()]) list.add(each);
+        const end = slots.length - 1;
+        for (const each of [source, silence()]) list.add(each);
         list.remove(end);
-        list.remove(end);
-        slots.splice(end, 0, { kind: "song", at, note });
+        slots.splice(end, 0, { kind: "song", at, missed });
         missed = [];
       } catch {
         if (mine !== filler) return;
@@ -192,7 +230,7 @@ export function listening({
     // Skipping past a song that wouldn't load carries on playing.
     wants ||= halted;
     const at = step(from, by);
-    if (at !== undefined) return void open(at);
+    if (at !== undefined) return void open(at, false, by > 0 ? [] : undefined);
     // Past the end it stops, ready to play again from the first song.
     if (by > 0) wants = false;
     void open(by > 0 ? 0 : from);
@@ -203,9 +241,7 @@ export function listening({
     const now = list.currentIndex,
       slot = slots[now];
     if (!slot) return;
-    if (list.playing) heard = wants = true;
-    // The lock screen, headphones or a call can pause without asking here.
-    else if (heard && loaded() && !list.isBuffering) heard = wants = false;
+    readIntent();
     if (slot.kind === "next") return move(last().at, 1);
     if (slot.kind === "previous") return move(first().at, -1);
     if (slot.kind === "wait") {
@@ -217,7 +253,7 @@ export function listening({
     } else if (now !== place) {
       place = now;
       index = slot.at;
-      error = slot.note ?? "";
+      error = skipped(slot.missed);
       show(queue[index]);
       check(slot);
       void fill();
@@ -264,11 +300,13 @@ export function listening({
       if (!wants) list.pause();
       changed();
       if (!wants) return;
+      const token = run;
       await ready();
-      if (!wants || !slots.length) return;
+      if (token !== run || !wants || !slots.length) return;
       if (first().kind === "wait" && !loading) return void open(index);
       show(queue[index], loading ? LOADING : undefined);
       list.play();
+      heard = list.playing;
       const slot = slots[place];
       if (slot.kind === "song") check(slot);
     },
@@ -281,8 +319,6 @@ export function listening({
       if (!slots.length) return;
       if (slots[place].kind === "song" && list.currentTime > 3)
         return void list.seekTo(0);
-      // The native list doesn't wrap around while it repeats one song.
-      if (!list.currentIndex) return move(first().at, -1);
       list.previous();
       sync();
     },
@@ -296,7 +332,7 @@ export function listening({
       if (slots.length) {
         list.loop = mode();
         // What comes after this song may be different now.
-        for (let i = slots.length - 3; i > place; i--) {
+        for (let i = slots.length - 2; i > place; i--) {
           list.remove(i);
           slots.splice(i, 1);
         }

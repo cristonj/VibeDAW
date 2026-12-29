@@ -197,6 +197,9 @@ export type Item = {
   bpm: number;
   updatedAt: number;
   revision: string;
+  offline?: boolean;
+  matchLoudness?: boolean;
+  bytes?: number;
 };
 export type Song = Item & {
   tempo?: { second: number; beat: number; bpm: number; ramp?: boolean }[];

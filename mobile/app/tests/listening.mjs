@@ -18,13 +18,14 @@ class NativeList {
   duration = 100;
   loop = "none";
   gone = new Set();
+  corrupt = new Set();
   get currentIndex() {
     const at = this.sources.indexOf(this.item);
     if (at >= 0) return at;
     return Math.min(this.seen, Math.max(0, this.sources.length - 1));
   }
   get isLoaded() {
-    return !!this.item && !this.gone.has(this.item.uri);
+    return !!this.item && !this.gone.has(this.uri) && !this.corrupt.has(this.uri);
   }
   get uri() {
     return this.item?.uri;
@@ -283,8 +284,87 @@ test("the end stops at the first song, repeating goes on", async (t) => {
   assert.deepEqual(asked, ["b"]);
   assert.deepEqual(
     list.sources.map((source) => source.uri),
-    ["b", "a", "b", "silence", "silence"],
+    ["silence", "b", "a", "b", "silence"],
   );
+});
+test("repeat one repeats on finish but allows Lock Screen Previous and Next", async (t) => {
+  const app = setup(t),
+    { list, player, settle, pass } = app;
+  player.setRepeat("one");
+  await app.start("abc", 1);
+  list.previous();
+  await settle();
+  assert.equal(list.uri, "a");
+  list.finish();
+  await settle();
+  assert.equal(list.uri, "a");
+  await pass(1000);
+  list.previous();
+  await settle();
+  assert.equal(list.uri, "c");
+  list.next();
+  await settle();
+  assert.equal(list.uri, "a");
+  player.previous();
+  await settle();
+  assert.equal(list.uri, "c");
+});
+test("a Lock Screen pause can beat its status event to the next mix", async (t) => {
+  const app = setup(t, { slow: true }),
+    { list, player, settle, arrive } = app;
+  await app.start("ab");
+  await arrive();
+  list.next();
+  await settle();
+  list.emit = undefined;
+  list.pause();
+  await arrive();
+  assert.equal(list.uri, "b");
+  assert.equal(list.playing, false);
+  assert.equal(player.view().playing, false);
+});
+test("only coalesce requests for the same source and loudness", async (t) => {
+  const app = setup(t, { slow: true }),
+    { asked, list, player, settle, arrive } = app;
+  await app.start("a");
+  const [item] = songs("a");
+  for (const offline of [false, true]) {
+    const name = offline ? "saved" : "matched";
+    await player.play([{ ...item, name, offline, matchLoudness: true }]);
+    await settle();
+  }
+  assert.deepEqual(asked, ["a", "matched", "saved"]);
+  await arrive();
+  await arrive();
+  assert.equal(list.uri, "silence");
+  await arrive();
+  assert.equal(list.uri, "saved");
+});
+test("skip a slow failure on advance, stop after a broken repeat circuit", async (t) => {
+  const app = setup(t, { slow: true, broken: ["b"] }),
+    { list, player, settle, arrive, pass, down, asked } = app;
+  await app.start("abc");
+  await arrive();
+  list.finish();
+  await settle();
+  await arrive();
+  await pass(300);
+  assert.equal(player.view().current.name, "c");
+  await arrive();
+  assert.equal(list.uri, "c");
+  assert.match(player.view().error, /Skipped b/);
+  player.setRepeat("all");
+  down.add("a");
+  down.add("c");
+  await pass(1000);
+  list.finish();
+  await settle();
+  for (let i = 0; i < 3; i++) {
+    await arrive();
+    await pass(500);
+  }
+  assert.equal(player.view().playing, false);
+  assert.deepEqual(asked, ["a", "b", "c", "a", "b", "c"]);
 });
 test("a file that has gone is fetched once more", async (t) => {
   const app = setup(t),
@@ -303,4 +383,27 @@ test("a file that has gone is fetched once more", async (t) => {
   await settle();
   await pass(3000);
   assert.equal(player.view().error, "No c");
+});
+test("a file that still won't play after refresh cannot trap repeat all", async (t) => {
+  const app = setup(t),
+    { list, player, asked, settle, pass } = app;
+  player.setRepeat("all");
+  await app.start("abc");
+  list.corrupt.add("b");
+  list.finish();
+  await settle();
+  await pass(3000);
+  await pass(3000);
+  assert.equal(list.uri, "c");
+  assert.match(player.view().error, /Skipped b/);
+  list.corrupt.add("a");
+  list.corrupt.add("c");
+  list.finish();
+  await settle();
+  for (let i = 0; i < 8; i++) await pass(3000);
+  assert.equal(player.view().playing, false);
+  assert.deepEqual(
+    asked.filter((name) => name.endsWith("!")),
+    ["b!", "a!", "b!", "c!"],
+  );
 });

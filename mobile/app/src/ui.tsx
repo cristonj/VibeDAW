@@ -35,7 +35,7 @@ import { c, font, type } from "./theme";
 import { IconCheck, type Icon } from "./icons";
 export type Routes = {
   Songs: undefined;
-  Song: Item & { focusTrack?: number };
+  Song: Item & { focusTrack?: number; startTime?: number };
   Thread: {
     id: string;
     thread: string | null;

@@ -1,4 +1,5 @@
 import type { Part, Thread, Turn } from "./state";
+import { clock } from "./motion.ts";
 
 /** Unsent Cue messages, kept by song and thread. */
 export type Drafts = Record<string, string>;
@@ -29,6 +30,13 @@ export function appendSnippet(
   if (!text) return draft;
   const base = draft.trimEnd();
   return (base ? base + " " : "") + text + (trailingSpace ? " " : "");
+}
+/** Keep each listening note on a new line in the song's unsent Cue draft. */
+export function appendMixNote(draft: string, seconds: number, note: string) {
+  if (!note.trim()) return draft;
+  const text = draft.trimEnd();
+  const stamp = clock(Number.isFinite(seconds) ? Math.max(0, seconds) : 0);
+  return (text ? text + "\n" : "") + "[" + stamp + "] " + note.trim();
 }
 /** Saved text comes from an earlier version, so check it. */
 export function readDrafts(value: unknown): Drafts {

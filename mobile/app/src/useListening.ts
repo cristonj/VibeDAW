@@ -26,13 +26,16 @@ async function load(item: Item, refresh: boolean) {
           id: item.id,
           revision,
           refresh,
+          listening: true,
+          offline: item.offline,
+          matchLoudness: item.matchLoudness,
         })
       ).path,
     );
   try {
     return await mix(item.revision).catch(async (e) => {
       // Edited since the queue was made. Play it as it is now.
-      if (!/song changed/i.test(explain(e))) throw e;
+      if (item.offline || !/song changed/i.test(explain(e))) throw e;
       const { song } = await call<{ song?: Song }>({
         type: "song",
         id: item.id,

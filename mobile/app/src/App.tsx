@@ -40,7 +40,6 @@ import {
   IconButton,
   Menu,
   Notice,
-  Row,
   Search,
   Txt,
   explain,
@@ -54,10 +53,21 @@ import {
   icons,
   IconExternalLink,
   IconLogout,
-  IconMusic,
+  IconPlay,
   IconQrcode,
   IconUnlink,
+  IconX,
 } from "./icons";
+import {
+  formatBytes,
+  indexById,
+  mergeCatalog,
+  offlineStatus,
+  playableItem,
+  playableQueue,
+  totalBytes,
+} from "./offlineLibrary";
+import { downloadLabel, useDownloads } from "./useDownloads";
 import { library, ago, type Item } from "./state";
 import { Wordmark, Launch, headerMark } from "./Brand";
 import * as SplashScreen from "expo-splash-screen";
@@ -201,42 +211,91 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
   const { play, close } = useLibraryPlayer();
   const [settings, openSettings] = useState(false);
   const [query, search] = useState(""),
-    [byName, sort] = useState(false);
-  const [items, set] = useState<Item[]>([]),
+    [byName, sort] = useState(false),
+    [offlineOnly, setOfflineOnly] = useState(false);
+  const [liveItems, setLiveItems] = useState<Item[]>([]),
+    [online, setOnline] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
+  const offline = useDownloads();
+  const {
+    downloads,
+    refreshDownloads,
+    transfer,
+    offlineError,
+    setOfflineError,
+    matchLoudness,
+    toggleMatchLoudness,
+  } = offline;
+  const liveById = React.useMemo(() => indexById(liveItems), [liveItems]);
+  const savedById = React.useMemo(() => indexById(downloads), [downloads]);
+  const catalog = React.useMemo(
+    () => mergeCatalog(liveItems, downloads),
+    [liveItems, downloads],
+  );
+  const showingOffline = !demo && offlineOnly && downloads.length > 0;
+  useEffect(() => {
+    if (offlineOnly && !downloads.length) setOfflineOnly(false);
+  }, [offlineOnly, downloads.length]);
+  const sourceItems = React.useMemo(
+    () =>
+      showingOffline
+        ? catalog.filter((item) => savedById.has(item.id))
+        : catalog,
+    [showingOffline, catalog, savedById],
+  );
   const results = React.useMemo(
-    () => library(items, query, byName),
-    [items, query, byName],
+    () => library(sourceItems, query, byName),
+    [sourceItems, query, byName],
+  );
+  const playOpts = React.useMemo(
+    () => ({ online, matchLoudness, preferSaved: showingOffline || !online }),
+    [online, matchLoudness, showingOffline],
+  );
+  const visiblePlayable = React.useMemo(
+    () => playableQueue(results, liveById, savedById, playOpts),
+    [results, liveById, savedById, playOpts],
+  );
+  const savedSize = React.useMemo(
+    () => formatBytes(totalBytes(downloads)),
+    [downloads],
   );
   const duplicates = React.useMemo(() => {
     const seen = new Set<string>(),
       repeated = new Set<string>();
-    for (const item of items) {
+    for (const item of catalog) {
       if (seen.has(item.name)) repeated.add(item.name);
       seen.add(item.name);
     }
     return repeated;
-  }, [items]);
+  }, [catalog]);
+
   const generation = React.useRef(0);
   const load = useCallback(async () => {
     const token = ++generation.current;
     wait(true);
     fail("");
+    setOfflineError("");
+    void refreshDownloads();
     try {
       const result = await call<{ items: Item[]; capabilities?: string[] }>({
         type: "list",
       });
       if (token === generation.current) {
         advertised(result.capabilities);
-        set(result.items);
+        setLiveItems(result.items);
+        setOnline(true);
       }
     } catch (e) {
-      if (token === generation.current) fail(explain(e));
+      if (token === generation.current) {
+        setOnline(false);
+        fail(explain(e));
+      }
     } finally {
       if (token === generation.current) wait(false);
     }
-  }, []);
+  }, [refreshDownloads, setOfflineError]);
+
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -247,13 +306,26 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
   );
   const usage = supports("usage"),
     manage = supports("songs");
-  const names = React.useMemo(() => items.map((item) => item.name), [items]);
+  const names = React.useMemo(
+    () => liveItems.map((item) => item.name),
+    [liveItems],
+  );
   React.useLayoutEffect(
     () =>
       navigation.setOptions({
         headerRight: () => (
           <Menu
             actions={[
+              {
+                id: "match-loudness",
+                title: "Match loudness",
+                detail: demo
+                  ? "Balance listening volume"
+                  : "Future streams & new downloads",
+                icon: icons.AudioLines,
+                selected: matchLoudness,
+                on: toggleMatchLoudness,
+              },
               ...(usage
                 ? [
                     {
@@ -313,7 +385,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
           </Menu>
         ),
       }),
-    [navigation, reset, usage, close],
+    [navigation, reset, usage, close, matchLoudness, toggleMatchLoudness],
   );
   return (
     <>
@@ -335,7 +407,15 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
         ListHeaderComponent={
           <>
             <NewSong navigation={navigation} />
-            <Playlists items={items} play={play} />
+            <Playlists
+              items={catalog}
+              visibleItems={visiblePlayable}
+              play={play}
+              liveMap={liveById}
+              savedMap={savedById}
+              playOpts={playOpts}
+              offline={offline}
+            />
             {demo && (
               <Txt
                 role="footnote"
@@ -361,11 +441,92 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 </Txt>
               </Pressable>
             </Search>
-            {error ? (
+            {!demo && downloads.length > 0 && (
+              <View
+                style={[
+                  s.row,
+                  { paddingHorizontal: 16, paddingBottom: 6, gap: 8 },
+                ]}
+              >
+                <Button
+                  compact
+                  label="All"
+                  hint="Show all songs"
+                  selected={!showingOffline}
+                  on={() => setOfflineOnly(false)}
+                />
+                <Button
+                  compact
+                  label={`Offline (${downloads.length})`}
+                  hint="Show downloaded songs"
+                  selected={showingOffline}
+                  on={() => setOfflineOnly(true)}
+                />
+                {!!savedSize && (
+                  <Txt
+                    role="caption"
+                    color={c.muted}
+                    style={{ marginLeft: "auto" }}
+                    numberOfLines={1}
+                  >
+                    {savedSize}
+                  </Txt>
+                )}
+              </View>
+            )}
+            {!!offlineError && !demo && (
+              <View
+                style={[
+                  s.row,
+                  { marginHorizontal: 16, marginBottom: 8, gap: 6 },
+                ]}
+              >
+                <View style={s.fill}>
+                  <Notice message={offlineError} />
+                </View>
+                <IconButton
+                  icon={IconX}
+                  label="Dismiss download error"
+                  size={36}
+                  glyph={18}
+                  color={c.muted}
+                  on={() => setOfflineError("")}
+                />
+              </View>
+            )}
+            {error && downloads.length > 0 && (
+              <View
+                style={[
+                  s.row,
+                  {
+                    marginHorizontal: 16,
+                    marginBottom: 8,
+                    paddingHorizontal: 12,
+                    paddingVertical: 10,
+                    borderRadius: 14,
+                    backgroundColor: c.card,
+                    borderWidth: 1,
+                    borderColor: c.border,
+                    gap: 10,
+                  },
+                ]}
+              >
+                <View style={s.fill}>
+                  <Txt role="footnote" weight="medium">
+                    Computer offline
+                  </Txt>
+                  <Txt role="caption" color={c.muted} numberOfLines={2}>
+                    Saved songs stay playable. {error}
+                  </Txt>
+                </View>
+                <Button compact light label="Retry" on={load} />
+              </View>
+            )}
+            {error && !downloads.length ? (
               <EmptyState title="Open Vibe on that computer" detail={error}>
                 <Button light label="Retry" on={load} />
               </EmptyState>
-            ) : !busy && !items.length ? (
+            ) : !busy && !catalog.length ? (
               <EmptyState
                 title="No songs yet"
                 detail="Create a song here or save a project on your computer."
@@ -378,59 +539,115 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
             ) : null}
           </>
         }
-        renderItem={({ item, index: i }) => (
-          <View>
-            <Row
-              key={item.id}
-              inset={74}
-              last={i === results.length - 1}
-              on={() => {
-                close();
-                navigation.navigate("Song", item);
-              }}
-            >
-              <View style={[s.row, { gap: 14 }]}>
-                <View
+        renderItem={({ item, index: i }) => {
+          const status = offlineStatus(
+            item.id,
+            liveById,
+            savedById,
+            matchLoudness,
+          );
+          const playable = playableItem(item, liveById, savedById, playOpts);
+          const isRowTransfer = !!transfer?.ids.has(item.id);
+          const openTarget = status.live ?? status.saved ?? item;
+          const showMenu = !demo || manage;
+          const badge = downloadLabel(item.id, status, online, transfer);
+          return (
+            <View>
+              <View
+                style={[
+                  s.row,
+                  {
+                    paddingLeft: 16,
+                    paddingRight: showMenu ? 8 : 16,
+                    paddingVertical: 8,
+                    gap: 10,
+                  },
+                ]}
+              >
+                <IconButton
+                  icon={IconPlay}
+                  label={`Play ${item.name}`}
+                  glyph={18}
+                  color={playable ? c.foreground : c.muted}
+                  disabled={!playable}
                   style={{
-                    width: 40,
-                    height: 40,
+                    width: 44,
+                    height: 44,
                     borderRadius: 12,
-                    alignItems: "center",
-                    justifyContent: "center",
+                    overflow: "hidden",
                     backgroundColor: c.subtle,
                   }}
+                  on={() => {
+                    if (playable) play([playable], 0);
+                  }}
+                />
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open ${item.name}`}
+                  onPress={() => {
+                    close();
+                    navigation.navigate("Song", openTarget);
+                  }}
+                  style={({ pressed }) => [
+                    s.fill,
+                    { minHeight: 44, justifyContent: "center" },
+                    pressed && { opacity: 0.72 },
+                  ]}
                 >
-                  <IconMusic size={20} color={c.foreground} />
-                </View>
-                <View style={s.fill}>
                   <Txt weight="medium" numberOfLines={2}>
                     {item.name}
                   </Txt>
-                  <Txt role="label" color={c.muted} style={{ marginTop: 2 }}>
+                  <Txt
+                    role="label"
+                    color={c.muted}
+                    style={{ marginTop: 2 }}
+                    numberOfLines={1}
+                  >
                     {item.bpm} BPM
+                    {!status.savedOnly ? " · " + ago(item.updatedAt) : ""}
                     {duplicates.has(item.name)
                       ? " · " + new Date(item.updatedAt).toLocaleString()
                       : ""}
                   </Txt>
-                </View>
-                <Txt role="label" color={c.muted}>
-                  {ago(item.updatedAt)}
-                </Txt>
-                {manage ? (
-                  <View style={{ width: 28 }} />
+                  {!demo && !!badge.text && (
+                    <Txt
+                      role="caption"
+                      color={badge.color}
+                      style={{ marginTop: 2 }}
+                      numberOfLines={1}
+                    >
+                      {badge.text}
+                    </Txt>
+                  )}
+                </Pressable>
+                {showMenu ? (
+                  <SongMenu
+                    item={item}
+                    names={names}
+                    reload={load}
+                    canManage={manage}
+                    online={online}
+                    offline={demo ? undefined : status}
+                    busyOffline={isRowTransfer}
+                    downloads={offline}
+                    onPlaySaved={(saved) => play([saved])}
+                  />
                 ) : (
                   <IconChevronRight size={16} color={c.muted} />
                 )}
               </View>
-            </Row>
-            {/* Beside the row, not inside, so VoiceOver can reach both. */}
-            {manage && (
-              <View style={{ position: "absolute", right: 8, top: 8 }}>
-                <SongMenu item={item} names={names} reload={load} />
-              </View>
-            )}
-          </View>
-        )}
+              {i < results.length - 1 && (
+                <View
+                  style={{
+                    marginLeft: 70,
+                    height: 1,
+                    backgroundColor: c.border,
+                  }}
+                />
+              )}
+            </View>
+          );
+        }}
       />
     </>
   );
@@ -571,7 +788,7 @@ export default function App() {
             </NavigationContainer>
             {routeName === "Songs" && (
               <MiniPlayer
-                onOpen={(activeSong) => {
+                onOpen={(activeSong, startTime) => {
                   if (navRef.isReady()) {
                     navRef.navigate("Song", {
                       id: activeSong.id,
@@ -579,6 +796,7 @@ export default function App() {
                       revision: activeSong.revision,
                       bpm: activeSong.bpm,
                       updatedAt: activeSong.updatedAt,
+                      startTime,
                     });
                   }
                 }}

@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  Platform,
+  ActivityIndicator,
   Pressable,
   ScrollView,
-  Settings,
   StyleSheet,
   TextInput,
   View,
@@ -11,37 +10,34 @@ import {
 } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { demo } from "./connect";
+import { storage, downloadLabel, type Downloads, type Transfer } from "./useDownloads";
 import { Key, feel } from "./Hardware";
 import { IconCheck, IconChevronRight, IconPencil, IconPlay, IconX, icons, type Icon } from "./icons";
+import {
+  formatBytes,
+  indexById,
+  offlineStatus,
+  playableQueue,
+  playlistOfflineSummary,
+  type PlaylistOffline,
+  type PlayOptions,
+} from "./offlineLibrary";
 import * as model from "./playlistModel";
 import type { Playlist } from "./playlistModel";
 import type { Item } from "./state";
 import { c, font, tabular } from "./theme";
-import { Button, EmptyState, IconButton, Search, Sheet, Txt, s } from "./ui";
+import { Button, EmptyState, IconButton, Notice, Search, Sheet, Txt, s } from "./ui";
 
 const KEY = "vibePlaylists";
 let demoLists: Playlist[] | undefined;
 
-function storage(write?: string) {
-  try {
-    if (Platform.OS === "ios") {
-      if (write !== undefined) Settings.set({ [KEY]: write });
-      else return Settings.get(KEY);
-    } else if (Platform.OS === "web" && typeof localStorage !== "undefined") {
-      if (write !== undefined) localStorage.setItem(KEY, write);
-      else return localStorage.getItem(KEY);
-    }
-  } catch {}
-  return null;
-}
-
 const loadStored = (isDemo: boolean) =>
-  isDemo ? (demoLists ??= model.demoPlaylists()) : model.readPlaylists(storage());
+  isDemo ? (demoLists ??= model.demoPlaylists()) : model.readPlaylists(storage(KEY));
 const saveStored = (isDemo: boolean, next: Playlist[]) =>
-  isDemo ? void (demoLists = next) : void storage(JSON.stringify(next));
+  isDemo ? void (demoLists = next) : void storage(KEY, JSON.stringify(next));
 
 /** Clears private playlists stored for the paired computer on App unlink. */
-export const forgetPlaylists = () => void storage("[]");
+export const forgetPlaylists = () => void storage(KEY, "[]");
 
 const IconShuffle: Icon = ({ size = 20, color = c.foreground, strokeWidth = 2 }) => (
   <View pointerEvents="none" accessible={false} style={{ width: size, height: size, flexShrink: 0 }}>
@@ -59,15 +55,51 @@ const IconShuffle: Icon = ({ size = 20, color = c.foreground, strokeWidth = 2 })
 );
 
 type ViewState =
-  null | { kind: "list" | "create" } | { kind: "detail" | "pick" | "rename" | "delete"; id: string };
+  | null
+  | { kind: "list" | "create" }
+  | { kind: "detail" | "pick" | "rename" | "delete"; id: string };
 
 const countLabel = (n: number) => (n === 1 ? "1 song" : `${n} songs`);
-const subtitle = (p: Playlist, playable: number, missing: number, hasLib: boolean) =>
-  !p.entries.length
-    ? "Empty"
-    : !hasLib
-      ? countLabel(p.entries.length)
-      : countLabel(playable) + (missing ? ` · ${missing} unavailable` : "");
+
+function playlistSub(
+  p: Playlist,
+  playableCount: number,
+  missingCount: number,
+  hasCatalog: boolean,
+  online: boolean,
+  off: PlaylistOffline | null,
+  transfer: Transfer | null,
+) {
+  if (transfer?.playlistId === p.id) {
+    return transfer.kind === "remove"
+      ? "Removing downloads…"
+      : `Downloading ${Math.min(transfer.done + 1, transfer.total)} of ${transfer.total}…`;
+  }
+  if (!p.entries.length) return "Empty";
+  const parts: string[] = [];
+  if (!hasCatalog) {
+    parts.push(countLabel(p.entries.length));
+  } else if (!online) {
+    const unavail = p.entries.length - playableCount;
+    parts.push(playableCount ? `${countLabel(playableCount)} offline` : "Not downloaded");
+    if (playableCount && unavail > 0) parts.push(`${unavail} not downloaded`);
+  } else {
+    parts.push(countLabel(playableCount) + (missingCount ? ` · ${missingCount} unavailable` : ""));
+  }
+  if (off && online && off.savedCount > 0) {
+    const size = formatBytes(off.bytes);
+    if (off.staleCount > 0) {
+      parts.push(off.staleCount === 1 ? "1 update" : `${off.staleCount} updates`);
+    } else if (off.savedCount === p.entries.length) {
+      parts.push(size ? `Offline · ${size}` : "Offline");
+    } else {
+      parts.push(`${off.savedCount}/${p.entries.length} offline`);
+    }
+  } else if (off && !online && off.bytes > 0) {
+    parts.push(formatBytes(off.bytes));
+  }
+  return parts.join(" · ");
+}
 
 const FlexBtn = (props: React.ComponentProps<typeof Button>) => (
   <View style={s.fill}>
@@ -108,18 +140,18 @@ const RowText = ({
   title,
   sub,
   dimmed,
-  warn,
+  subColor,
 }: {
   title: string;
   sub: string;
   dimmed?: boolean;
-  warn?: boolean;
+  subColor?: string;
 }) => (
   <View style={s.fill}>
     <Txt weight="medium" color={dimmed ? c.muted : c.foreground} numberOfLines={2}>
       {title}
     </Txt>
-    <Txt role="caption" color={warn ? c.warning : c.muted}>
+    <Txt role="caption" color={subColor ?? c.muted} numberOfLines={1}>
       {sub}
     </Txt>
   </View>
@@ -127,11 +159,23 @@ const RowText = ({
 
 export function Playlists({
   items,
+  visibleItems: barItems,
   play,
+  liveMap,
+  savedMap,
+  playOpts,
+  offline,
 }: {
   items: Item[];
+  visibleItems: Item[];
   play: (items: Item[], startIndex?: number) => void;
+  liveMap: ReadonlyMap<string, Item>;
+  savedMap: ReadonlyMap<string, Item>;
+  playOpts: PlayOptions;
+  offline: Downloads;
 }) {
+  const { online, matchLoudness } = playOpts;
+  const { transfer, offlineError, keepSongs, removeSongs } = offline;
   const mode = demo;
   const { width, height } = useWindowDimensions();
   const narrow = width < 375;
@@ -161,10 +205,19 @@ export function Playlists({
     play(queue, startIndex);
   };
 
-  const byId = useMemo(() => new Map(items.map((x) => [x.id, x])), [items]);
+  const byId = useMemo(() => indexById(items), [items]);
   const active = view && "id" in view ? lists.find((p) => p.id === view.id) : undefined;
   const kind = view && "id" in view && !active ? "list" : (view?.kind ?? null);
   const resolved = active && kind === "detail" ? model.resolvePlaylist(active, byId) : null;
+  const activePlayable =
+    active && kind === "detail"
+      ? playableQueue(active.entries, liveMap, savedMap, playOpts)
+      : [];
+  const playableAt = new Map(activePlayable.map((x, idx) => [x.id, idx]));
+  const activeOffline =
+    !mode && active && kind === "detail"
+      ? playlistOfflineSummary(active, liveMap, savedMap)
+      : null;
   const included = active && kind === "pick" ? new Set(active.entries.map((e) => e.id)) : null;
   const term = filter.trim().toLowerCase();
   const filtered = term ? items.filter((x) => x.name.toLowerCase().includes(term)) : items;
@@ -209,14 +262,17 @@ export function Playlists({
     </View>
   );
 
+  const activeSize = activeOffline ? formatBytes(activeOffline.bytes) : "";
+  const activeTransferring = !!active && transfer?.playlistId === active.id;
+
   return (
     <View style={st.bar}>
-      {barKey(IconPlay, "Play all", "Play all songs", () => launch(items, 0), {
-        emphasis: items.length > 0,
-        disabled: !items.length,
+      {barKey(IconPlay, "Play all", "Play all songs", () => launch(barItems, 0), {
+        emphasis: barItems.length > 0,
+        disabled: !barItems.length,
       })}
-      {barKey(IconShuffle, "Shuffle", "Shuffle all songs", () => launch(model.shuffleItems(items), 0), {
-        disabled: !items.length,
+      {barKey(IconShuffle, "Shuffle", "Shuffle all songs", () => launch(model.shuffleItems(barItems), 0), {
+        disabled: !barItems.length,
       })}
       {barKey(
         icons.Layers,
@@ -260,6 +316,9 @@ export function Playlists({
               ) : (
                 lists.map((p, i) => {
                   const info = model.resolvePlaylist(p, byId);
+                  const queue = playableQueue(p.entries, liveMap, savedMap, playOpts);
+                  const off = mode ? null : playlistOfflineSummary(p, liveMap, savedMap);
+                  const isBusy = transfer?.playlistId === p.id;
                   return (
                     <View key={p.id} style={[s.row, st.row, i > 0 && st.sep]}>
                       <Pressable
@@ -272,19 +331,40 @@ export function Playlists({
                         style={({ pressed }) => [s.row, s.fill, st.listTap, pressed && st.dim]}
                       >
                         <View style={st.badge}>
-                          <icons.Layers size={19} color={c.foreground} />
+                          {isBusy ? (
+                            <ActivityIndicator size="small" color={c.sky} />
+                          ) : (
+                            <icons.Layers size={19} color={c.foreground} />
+                          )}
                         </View>
                         <RowText
                           title={p.name}
-                          sub={subtitle(p, info.playable.length, info.missingCount, items.length > 0)}
+                          subColor={
+                            isBusy
+                              ? c.sky
+                              : off && off.staleCount > 0 && online
+                                ? c.warning
+                                : off && off.savedCount > 0 && off.savedCount === p.entries.length
+                                  ? c.emerald
+                                  : c.muted
+                          }
+                          sub={playlistSub(
+                            p,
+                            queue.length,
+                            info.missingCount,
+                            items.length > 0,
+                            online,
+                            off,
+                            transfer,
+                          )}
                         />
                       </Pressable>
                       <IconButton
                         icon={IconPlay}
                         label={`Play ${p.name}`}
                         glyph={19}
-                        disabled={!info.playable.length}
-                        on={() => launch(info.playable, 0)}
+                        disabled={!queue.length}
+                        on={() => launch(queue, 0)}
                       />
                       <IconChevronRight size={16} color={c.muted} />
                     </View>
@@ -299,26 +379,34 @@ export function Playlists({
           <View style={st.body}>
             <Head
               title={active.name}
-              detail={subtitle(active, resolved.playable.length, resolved.missingCount, items.length > 0)}
+              detail={playlistSub(
+                active,
+                activePlayable.length,
+                resolved.missingCount,
+                items.length > 0,
+                online,
+                activeOffline,
+                transfer,
+              )}
               back="Back to playlists"
               onBack={() => setView({ kind: "list" })}
               right={<IconButton icon={IconX} label="Close playlists" glyph={20} on={close} />}
             />
             <View style={[s.row, { gap: 8 }]}>
               <FlexBtn
-                light={resolved.playable.length > 0}
+                light={activePlayable.length > 0}
                 icon={IconPlay}
                 label="Play"
                 hint={`Play ${active.name}`}
-                disabled={!resolved.playable.length}
-                on={() => launch(resolved.playable, 0)}
+                disabled={!activePlayable.length}
+                on={() => launch(activePlayable, 0)}
               />
               <FlexBtn
                 icon={IconShuffle}
                 label="Shuffle"
                 hint={`Shuffle ${active.name}`}
-                disabled={!resolved.playable.length}
-                on={() => launch(model.shuffleItems(resolved.playable), 0)}
+                disabled={!activePlayable.length}
+                on={() => launch(model.shuffleItems(activePlayable), 0)}
               />
             </View>
             <View style={[s.row, { gap: 4 }]}>
@@ -342,7 +430,89 @@ export function Playlists({
                 on={() => setView({ kind: "delete", id: active.id })}
               />
             </View>
-            {resolved.missingCount > 0 && items.length > 0 && (
+            {activeOffline && active.entries.length > 0 && (
+              <View style={[st.banner, st.offlineCard]}>
+                {activeTransferring && transfer ? (
+                  <View style={[s.row, { gap: 10 }]}>
+                    <ActivityIndicator size="small" color={c.sky} />
+                    <Txt role="caption" color={c.sky} style={s.fill}>
+                      {transfer.kind === "remove"
+                        ? "Removing offline downloads…"
+                        : `Downloading ${Math.min(transfer.done + 1, transfer.total)} of ${transfer.total}…`}
+                    </Txt>
+                  </View>
+                ) : (
+                  <View style={[s.row, { flexWrap: "wrap", gap: 8 }]}>
+                    <Txt
+                      role="caption"
+                      color={
+                        activeOffline.staleCount > 0 && online
+                          ? c.warning
+                          : activeOffline.savedCount === active.entries.length && activeOffline.savedCount > 0
+                            ? c.emerald
+                            : c.muted
+                      }
+                      style={[s.fill, { minWidth: 120 }]}
+                    >
+                      {activeOffline.staleCount > 0 && online
+                        ? `${
+                            activeOffline.staleCount === 1
+                              ? "1 saved copy is outdated"
+                              : `${activeOffline.staleCount} saved copies are outdated`
+                          }${activeSize ? " · " + activeSize : ""}`
+                        : activeOffline.savedCount === active.entries.length && activeOffline.savedCount > 0
+                          ? `Saved offline${activeSize ? " · " + activeSize : ""}`
+                          : activeOffline.savedCount > 0
+                            ? `${activeOffline.savedCount} of ${active.entries.length} offline${
+                                activeSize ? " · " + activeSize : ""
+                              }`
+                            : online
+                              ? "Keep songs on this phone"
+                              : "Connect to computer to download"}
+                    </Txt>
+                    <View style={[s.row, { gap: 6, flexWrap: "wrap" }]}>
+                      {online && activeOffline.toKeep.length > 0 && (
+                        <Button
+                          compact
+                          icon={icons.Download}
+                          label="Keep offline"
+                          hint={`Keep ${active.name} offline`}
+                          disabled={!!transfer}
+                          on={() => keepSongs(activeOffline.toKeep, active.id)}
+                        />
+                      )}
+                      {online && activeOffline.toUpdate.length > 0 && (
+                        <Button
+                          compact
+                          icon={icons.Update}
+                          label={
+                            activeOffline.toUpdate.length === 1
+                              ? "Update"
+                              : `Update (${activeOffline.toUpdate.length})`
+                          }
+                          hint={`Update offline copies in ${active.name}`}
+                          disabled={!!transfer}
+                          on={() => keepSongs(activeOffline.toUpdate, active.id)}
+                        />
+                      )}
+                      {activeOffline.savedIds.length > 0 && (
+                        <IconButton
+                          icon={icons.Trash}
+                          glyph={18}
+                          size={36}
+                          color={c.muted}
+                          label={`Remove offline downloads for ${active.name}`}
+                          disabled={!!transfer}
+                          on={() => removeSongs(activeOffline.savedIds, active.id)}
+                        />
+                      )}
+                    </View>
+                  </View>
+                )}
+              </View>
+            )}
+            {!!offlineError && !mode && <Notice message={offlineError} />}
+            {online && resolved.missingCount > 0 && items.length > 0 && (
               <View style={[s.row, st.banner]}>
                 <Txt role="caption" color={c.warning} style={s.fill}>
                   {resolved.missingCount === 1
@@ -374,40 +544,37 @@ export function Playlists({
               ) : (
                 resolved.rows.map(({ entry, item }, i) => {
                   const songName = item ? item.name : entry.name;
+                  const startAt = playableAt.get(entry.id);
+                  const canPlay = startAt !== undefined;
+                  const status = offlineStatus(entry.id, liveMap, savedMap, matchLoudness);
+                  const badge = downloadLabel(entry.id, status, online, transfer);
+                  const sub = !item && online
+                    ? items.length ? "Unavailable on computer" : "Waiting for library"
+                    : [item && online && item.bpm + " BPM", badge.text].filter(Boolean).join(" · ");
+                  const subColor = !item && online && items.length ? c.warning : badge.color;
                   return (
                     <View key={entry.id} style={[st.songRow, narrow && st.songNarrow, i > 0 && st.sep]}>
                       <Pressable
                         accessibilityRole="button"
-                        accessibilityLabel={item ? `Play from ${songName}` : `${songName}, unavailable`}
-                        accessibilityState={{ disabled: !item }}
-                        disabled={!item}
+                        accessibilityLabel={canPlay ? `Play from ${songName}` : `${songName}, ${sub}`}
+                        accessibilityState={{ disabled: !canPlay }}
+                        disabled={!canPlay}
                         onPress={() => {
                           feel();
-                          if (item) launch(resolved.playable, resolved.playable.indexOf(item));
+                          if (canPlay) launch(activePlayable, startAt);
                         }}
                         style={({ pressed }) => [
                           s.row,
                           !narrow && s.fill,
                           st.songTap,
-                          !item && { opacity: 0.55 },
-                          item && pressed && st.dim,
+                          !canPlay && { opacity: 0.55 },
+                          canPlay && pressed && st.dim,
                         ]}
                       >
                         <Txt role="caption" color={c.muted} style={[tabular, st.num]}>
                           {i + 1}
                         </Txt>
-                        <RowText
-                          title={songName}
-                          dimmed={!item}
-                          warn={!item}
-                          sub={
-                            item
-                              ? `${item.bpm} BPM`
-                              : items.length
-                                ? "Unavailable on computer"
-                                : "Waiting for library"
-                          }
-                        />
+                        <RowText title={songName} dimmed={!canPlay} subColor={subColor} sub={sub} />
                       </Pressable>
                       <View style={st.controls}>
                         {resolved.rows.length > 1 && (
@@ -476,6 +643,7 @@ export function Playlists({
               ) : (
                 filtered.map((item, i) => {
                   const has = included.has(item.id);
+                  const isOffline = !mode && savedMap.has(item.id);
                   return (
                     <Pressable
                       key={item.id}
@@ -488,7 +656,11 @@ export function Playlists({
                       }}
                       style={({ pressed }) => [s.row, st.pickRow, i > 0 && st.sep, pressed && st.dim]}
                     >
-                      <RowText title={item.name} sub={`${item.bpm} BPM`} />
+                      <RowText
+                        title={item.name}
+                        sub={`${item.bpm} BPM${isOffline ? " · Offline" : ""}`}
+                        subColor={isOffline ? c.emerald : c.muted}
+                      />
                       <View style={[st.check, has && st.checked]}>
                         {has && <IconCheck size={16} color={c.onPrimary} />}
                       </View>
@@ -589,6 +761,9 @@ const st = StyleSheet.create({
     borderWidth: 1,
     borderColor: c.border,
     paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  offlineCard: {
     paddingVertical: 8,
   },
   songRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 6 },
