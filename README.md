@@ -8,6 +8,12 @@
 
 A complete music studio for Windows, macOS and Linux, with an AI producer that edits the same notes, clips and effects you do. Native, offline-first and free for good.
 
+[![Total downloads](https://img.shields.io/github/downloads/cristonj/VibeDAW/total?label=downloads)](https://github.com/cristonj/VibeDAW/releases)
+[![Latest release](https://img.shields.io/github/v/release/cristonj/VibeDAW?label=release)](https://github.com/cristonj/VibeDAW/releases/latest)
+[![Checks](https://img.shields.io/github/actions/workflow/status/cristonj/VibeDAW/checks.yml?branch=main&label=checks)](https://github.com/cristonj/VibeDAW/actions/workflows/checks.yml)
+[![GitHub stars](https://img.shields.io/github/stars/cristonj/VibeDAW?style=flat&label=stars)](https://github.com/cristonj/VibeDAW/stargazers)
+[![MIT license](https://img.shields.io/github/license/cristonj/VibeDAW)](LICENSE)
+
 **[Download](https://vibedaw.org/)** · [User guide](docs/guide.md) · [Releases](https://github.com/cristonj/VibeDAW/releases) · [Contributing](CONTRIBUTING.md)
 
 ![Last Light in Vibe with audio and MIDI tracks, mixer channels and the Cue chat](site/studio.webp)
