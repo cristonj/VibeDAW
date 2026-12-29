@@ -23,7 +23,7 @@ if __name__ == "__main__":
     html = (
         '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="style.css">'
         f'<link rel="stylesheet" href="brand/wordmark.css"><style>{STYLE}</style>{brand.hero(brand.SITE)}'
-        '<div class="app"><img src="studio.webp"></div><h1>Record, arrange and mix with Cue</h1>')
+        '<div class="app"><img src="studio.webp"></div><h1>The open-source agentic DAW</h1>')
     with offline_page(brand.SITE, html, 1200, 630, 2) as page:
         page.evaluate("document.fonts.ready")
         page.locator(".app img").evaluate("image => image.decode()")
