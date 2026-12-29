@@ -1,12 +1,15 @@
 use super::{
-    work::{Reads, again, find, start, uids},
+    work::{Reads, again, find, refuse, start, start_then, uids},
     *,
 };
 use crate::{
     dsp::{analysis, repair, tune},
     files::Sample,
+    studio::{HeardAs, heard_notes},
+    work::Progress,
 };
 use anyhow::{Context as _, Result, ensure};
+use std::collections::BTreeMap;
 
 /// The song with only these clips, and the beats they span.
 fn excerpt(p: &Project, ids: &[edit::ClipId]) -> (Project, f32, f32) {
@@ -51,7 +54,7 @@ pub(crate) fn render(s: &Studio, ids: Vec<edit::ClipId>, bounce: bool) {
     start(s, label, reads, again, move |p, progress| {
         if !bounce {
             // One render per track keeps every part on a channel of its own.
-            let mut by_track = std::collections::BTreeMap::<usize, Vec<edit::ClipId>>::new();
+            let mut by_track = BTreeMap::<usize, Vec<edit::ClipId>>::new();
             for &id in &ids {
                 by_track.entry(id.0).or_default().push(id);
             }
@@ -124,6 +127,105 @@ pub(crate) fn lyrics(s: &Studio, ids: Vec<edit::ClipId>) {
         })?;
         edit::lyrics::heard(p, &words, f64::from(a))
     });
+}
+fn recorded(p: &Project, ids: &[edit::ClipId]) -> Vec<edit::ClipId> {
+    let sound = |&(i, j): &edit::ClipId| p.tracks[i].clips[j].sample.is_some();
+    ids.iter().copied().filter(sound).collect()
+}
+/// A frozen track would play its print alongside new notes or stems even after muting the source.
+pub(super) fn frozen(p: &Project, ids: &[edit::ClipId]) -> Option<String> {
+    let mut tracks = recorded(p, ids).into_iter().map(|(i, _)| &p.tracks[i]);
+    let t = tracks.find(|t| t.frozen.is_some())?;
+    Some(format!("Unfreeze {} first", t.name))
+}
+/// Writes what is played in these recordings as notes that can be edited.
+pub(super) fn notes(s: &Studio, ids: &[edit::ClipId], kind: HeardAs) {
+    let ids = recorded(&s.project, ids);
+    if ids.is_empty() {
+        return;
+    }
+    if let Some(reason) = frozen(&s.project, &ids) {
+        return refuse(s, reason);
+    }
+    let clips = uids(s, &ids);
+    let reads = Reads::Clips(clips.clone());
+    let again = again(move |s| notes(s, &find(s, &clips), kind));
+    let first = ObjectId::new();
+    start_then(
+        s,
+        "Writing notes",
+        reads,
+        again,
+        Some(first),
+        move |p, progress| write_notes(p, &ids, kind, first, progress),
+    );
+}
+/// Gives each track's recordings one new track of notes, and mutes them so that
+/// nothing sounds twice. The first clip of notes is called `first`.
+fn write_notes(
+    p: &mut Project,
+    ids: &[edit::ClipId],
+    kind: HeardAs,
+    first: ObjectId,
+    progress: &Progress,
+) -> Result<String> {
+    let mut parts = BTreeMap::<usize, Vec<Clip>>::new();
+    let (mut count, mut unclear) = (0, vec![]);
+    let several = ids.len() > 1;
+    for (n, &(i, j)) in ids.iter().enumerate() {
+        progress.set((n as f64 + 0.05) / ids.len() as f64);
+        let c = &p.tracks[i].clips[j];
+        let stop = || progress.stopped();
+        let heard = heard_notes(p, c, kind, &stop).context("Cancelled")?;
+        if heard.is_empty() {
+            unclear.push(c.name.clone());
+            continue;
+        }
+        let mut out = Clip::new(&c.name, c.start, c.length);
+        if count == 0 {
+            out.id = first;
+        }
+        out.tint = c.tint;
+        count += heard.len();
+        out.notes = heard.into();
+        parts.entry(i).or_default().push(out);
+        p.tracks[i].clips[j].muted = true;
+    }
+    let unclear = match &*unclear {
+        [] => String::new(),
+        [name] => format!("Vibe heard no clear notes in {name}."),
+        more => format!("Vibe heard no clear notes in {} clips.", more.len()),
+    };
+    ensure!(
+        count > 0,
+        "{unclear} Noise and full mixes are hard to write down."
+    );
+    let sound = match kind {
+        HeardAs::Notes => Sound::Keys,
+        HeardAs::Guitar => Sound::Pluck,
+        HeardAs::Hits => Sound::Drums,
+    };
+    for (i, clips) in parts {
+        let from = &p.tracks[i];
+        let name = format!("{} notes", from.name);
+        // A name can be as long as the file allows, with no room for more.
+        let fits = name.len() <= 256;
+        let mut t = Track::new(if fits { &name } else { sound.name() }, sound);
+        t.solo = from.solo;
+        // The recording has its own feel. The song's swing would add to it.
+        t.swing = (p.swing > 0.).then_some(0.);
+        t.clips = clips.into();
+        p.tracks.push(t);
+    }
+    let mut done = format!(
+        "Wrote {} and muted the recording{}",
+        units::count(count, "note"),
+        if several { "s" } else { "" }
+    );
+    if !unclear.is_empty() {
+        done = format!("{done}   ·   {unclear}");
+    }
+    Ok(done)
 }
 /// Strengths run from 0 to 1.
 #[derive(Clone, PartialEq)]
@@ -211,6 +313,11 @@ pub(super) fn run(s: &Studio, ids: Vec<edit::ClipId>, tool: Tool) {
     if ids.is_empty() {
         return;
     }
+    if matches!(tool, Tool::Stems)
+        && let Some(reason) = frozen(&s.project, &ids)
+    {
+        return refuse(s, reason);
+    }
     let clips = uids(s, &ids);
     let reads = reads(&tool, clips.clone());
     let same = tool.clone();
@@ -224,7 +331,7 @@ pub(super) fn process(
     p: &mut Project,
     ids: &[edit::ClipId],
     tool: &Tool,
-    progress: &crate::work::Progress,
+    progress: &Progress,
 ) -> Result<String> {
     use Tool::*;
     let cancel = &|| progress.stopped();
@@ -280,45 +387,9 @@ pub(super) fn process(
                         }
                     }
                 })?;
-                let plain_clip = c.offset == 0.
-                    && !c.reverse
-                    && !c.repeat
-                    && c.semitones == 0.
-                    && c.loop_region.is_none()
-                    && c.time.is_default()
-                    && c.fade_in == 0.
-                    && c.fade_out == 0.;
-                for (name, part) in [
-                    ("Drums", parts.drums),
-                    ("Bass", parts.bass),
-                    ("Vocals", parts.vocals),
-                    ("Other", parts.other),
-                ] {
-                    ensure!(!cancel(), "Cancelled");
-                    let mut t = Track::new(name, Sound::Audio);
-                    if plain_clip {
-                        let mut clips = edit::print::store_clips(p, name, c.start, r, part)?;
-                        for out in &mut clips {
-                            out.gain_db = c.gain_db;
-                            out.tint = c.tint;
-                        }
-                        t.clips = clips.into();
-                    } else {
-                        let mut out = c.clone();
-                        out.id = ObjectId::new();
-                        out.link = None;
-                        out.group = None;
-                        out.name = name.into();
-                        out.takes.clear();
-                        out.sample = Some(crate::files::push_or_reuse(
-                            p,
-                            Sample::from_frames(part, r)?,
-                        ));
-                        t.clips.push(out);
-                    }
-                    p.tracks.push(t);
-                }
-                edit::mute_clips(p, &[(i, j)], false, true)?;
+                edit::print::store_stems(p, (i, j), parts, cancel, |name| {
+                    Track::new(name, Sound::Audio)
+                })?;
                 continue;
             }
             Align(guide) => {

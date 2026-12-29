@@ -15,7 +15,7 @@ impl Studio {
         let mut selected = None;
         let mut save = None;
         let mut abandon = false;
-        let width = if self.projects.source == Source::Recent {
+        let width = if matches!(self.projects.source, Source::Recent | Source::Listen) {
             488.
         } else {
             440.
@@ -28,9 +28,10 @@ impl Studio {
             ui.add_enabled_ui(available, |ui| {
                 ui.horizontal(|ui| {
                     ui.ink_selectable_value(&mut source, Source::Recent, "Recent");
+                    ui.ink_selectable_value(&mut source, Source::Listen, "Listen");
                     ui.ink_selectable_value(&mut source, Source::Cloud, "Connect");
                     ui.ink_selectable_value(&mut source, Source::Browser, "Recover");
-                    if source != Source::Recent
+                    if matches!(source, Source::Cloud | Source::Browser)
                         && !state.account.is_empty()
                         && (source == Source::Browser || !state.local_only)
                         && !(source == Source::Browser && state.direct())
@@ -73,6 +74,10 @@ impl Studio {
                         return;
                     }
                 }
+            }
+            if source == Source::Listen {
+                state.listening.ui(ui, &state.recent);
+                return;
             }
             if source == Source::Recent {
                 ui.horizontal(|ui| {
@@ -489,6 +494,9 @@ fn recent_list(
                 )
                 .on_hover_text("Project actions");
             let mut menu = |ui: &mut Ui| {
+                if state.listening.recent_menu(ui, path) {
+                    state.source = Source::Listen;
+                }
                 if ui.ink_button("Copy file path").clicked() {
                     ui.ctx().copy_text(path.display().to_string());
                     ui.close();

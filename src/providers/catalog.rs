@@ -189,9 +189,7 @@ impl Setup {
         #[cfg(windows)]
         if let Some(script) = p.preset().and_then(|preset| preset.npm) {
             // Windows npm shims are .cmd files. Use node with the package's own entry point.
-            let mut dirs: Vec<_> = env::split_paths(&env::var_os("PATH").unwrap_or_default())
-                .filter(|d| d.is_absolute())
-                .collect();
+            let mut dirs = abs_path_dirs();
             if let Some(roaming) = env::var_os("APPDATA") {
                 dirs.push(PathBuf::from(roaming).join("npm"));
             }

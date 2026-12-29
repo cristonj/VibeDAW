@@ -18,14 +18,16 @@ import {
   useWindowDimensions,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import * as Clipboard from "expo-clipboard";
+import { useCopy } from "./useCopy";
 import type { Song, SongEdit, Line } from "./state";
 import Takes from "./Takes";
 import { useReducedMotion } from "./Shimmer";
 import { c, font } from "./theme";
 import {
+  formatLyrics,
   cue,
   groups,
+  stamp,
   holdWord,
   parse,
   retime,
@@ -187,14 +189,6 @@ function Step({
         />
       </View>
     </View>
-  );
-}
-function stamp(t: number) {
-  const cs = Math.round(t * 100);
-  return (
-    String(Math.floor(cs / 6000)).padStart(2, "0") +
-    ":" +
-    ((cs % 6000) / 100).toFixed(2).padStart(5, "0")
   );
 }
 const defaults = {
@@ -603,7 +597,7 @@ function Stage({
             </Key>
           ))}
           {Platform.OS === "ios" && (
-            <Takes {...{ song, time, playing, toggle, save }} busy={lock} />
+            <Takes {...{ song, save }} busy={lock} />
           )}
         </View>
       </View>
@@ -638,6 +632,7 @@ export default function Lyrics({
   const safe = useSafeAreaInsets();
   const word = draft.words[wi],
     adding = edit === -1;
+  const { copied, copy } = useCopy(fail);
   const original = useRef<Line | undefined>(undefined);
   function begin(i: number) {
     original.current = lines[i];
@@ -667,24 +662,24 @@ export default function Lyrics({
       );
       return;
     }
-    const next = lines.filter((_, i) => i !== index);
-    if (!remove) {
-      if (adding)
-        next.push(
-          ...parse(draft.text, draft.start, bars * bar).map((l) => ({
-            ...l,
-            singer: draft.singer,
-          })),
-        );
-      else next.push({ ...draft, text: draft.text.trim() });
-      if (adding && next.length === lines.length) {
-        fail("Enter at least one lyric line.");
-        return;
-      }
-    }
     saving(true);
     fail("");
     try {
+      const next = lines.filter((_, i) => i !== index);
+      if (!remove) {
+        if (adding)
+          next.push(
+            ...parse(draft.text, draft.start, bars * bar).map((l) => ({
+              ...l,
+              singer: draft.singer,
+            })),
+          );
+        else next.push({ ...draft, text: draft.text.trim() });
+        if (adding && next.length === lines.length) {
+          fail("Enter at least one lyric line.");
+          return;
+        }
+      }
       await save({
         kind: "lyrics",
         lines: next.sort((a, b) => a.start - b.start),
@@ -793,19 +788,15 @@ export default function Lyrics({
           </View>
         ))}
         {!!lines.length && (
-          <View style={s.row}>
-            {["Copy text", "Copy LRC"].map((label, i) => (
+          <View style={[s.row, { flexWrap: "wrap" }]}>
+            {(["text", "LRC", "SRT"] as const).map((format) => (
               <Button
-                key={label}
-                label={label}
+                key={format}
+                label={copied === format ? "Copied" : "Copy " + format}
+                spoken={(copied === format ? "Copied " : "Copy ") + format}
                 on={() => {
-                  Clipboard.setStringAsync(
-                    lines
-                      .map(
-                        (l) => (i ? "[" + stamp(l.start) + "]" : "") + l.text,
-                      )
-                      .join("\n"),
-                  ).catch((e) => fail(String(e)));
+                  fail("");
+                  void copy(format, formatLyrics(lines, format));
                 }}
               />
             ))}
@@ -965,7 +956,7 @@ export default function Lyrics({
                 <TextInput
                   accessibilityLabel="Lyrics"
                   autoFocus={adding}
-                  multiline={adding}
+                  multiline={adding || draft.text.includes("\n")}
                   placeholder="Write or paste lyrics…"
                   placeholderTextColor={c.muted}
                   style={[
@@ -995,8 +986,7 @@ export default function Lyrics({
                 {adding && (
                   <>
                     <Text style={s.label}>
-                      One line per cue. LRC timestamps override the start time.
-                      Bracketed section headings are skipped.
+                      Paste one line per cue, LRC, or SRT. Timed lines keep their timestamps. Bracketed headings are skipped.
                     </Text>
                     <Step
                       name="Bars per line"

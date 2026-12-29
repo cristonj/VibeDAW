@@ -702,29 +702,13 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::App;
-    fn studio(ctx: &Context) -> Studio {
-        Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()))
-    }
-    fn step(s: &mut Studio, ctx: &Context, mods: Modifiers, key: Option<Key>) {
-        let mut frame = eframe::Frame::_new_kittest();
-        let mut input = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
-            modifiers: mods,
-            ..Default::default()
-        };
-        if let Some(key) = key {
-            for pressed in [true, false] {
-                input.events.push(Event::Key {
-                    key,
-                    physical_key: None,
-                    pressed,
-                    repeat: false,
-                    modifiers: mods,
-                });
-            }
-        }
-        let _ = ctx.run(input, |ctx| s.update(ctx, &mut frame));
+    use testkit::*;
+    fn step(s: &mut Studio, ctx: &Context, modifiers: Modifiers, key: Option<Key>) {
+        let press = |key| [true, false].map(|down| key_event(key, down, modifiers));
+        let events = key.into_iter().flat_map(press).collect();
+        let mut raw = window(vec2(1000., 680.), 1., events);
+        raw.modifiers = modifiers;
+        run(s, ctx, raw);
     }
     #[test]
     fn undo_and_redo_project_creation_from_middle_tab() {

@@ -215,12 +215,7 @@ fn control_click(held: &mut bool, raw: &mut RawInput) {
 }
 #[test]
 fn control_click_is_a_right_click_until_it_is_let_go() {
-    let press = |pressed, modifiers| Event::PointerButton {
-        pos: pos2(1., 1.),
-        button: PointerButton::Primary,
-        pressed,
-        modifiers,
-    };
+    let press = |down, keys| testkit::mouse(pos2(1., 1.), PointerButton::Primary, down, keys);
     let (mut held, mut seen) = (false, vec![]);
     for (pressed, modifiers) in [
         (true, Modifiers::CTRL),
@@ -298,6 +293,7 @@ impl eframe::App for Studio {
             return;
         }
         self.poll(ctx);
+        self.media_commands(ctx);
         if self.capture.is_some() {
             self.showcase_meters();
         }
@@ -552,10 +548,7 @@ impl eframe::App for Studio {
                     "https://github.com/rsms/inter/blob/v4.1/LICENSE.txt",
                 );
                 ui.hyperlink_to("Shared Icons", "https://github.com/cristonj/shared-icons");
-                ui.hyperlink_to(
-                    "Source and licenses",
-                    "https://github.com/cristonj/Vibe-DAW",
-                );
+                ui.hyperlink_to("Source and licenses", "https://github.com/cristonj/VibeDAW");
             });
         }
         self.project_window(ctx);
@@ -572,6 +565,8 @@ impl eframe::App for Studio {
         self.guide_finish(ctx);
         self.sync_panel_defaults(auto_panels);
         self.play_control_sound(ctx);
+        self.listen_tick(ctx);
+        self.publish_playback(ctx, native);
         self.capture(ctx);
         if self.workspace.switched {
             self.workspace.switched = false;

@@ -23,14 +23,24 @@ export function supports(
     | "songs"
     | "queue"
     | "master"
-    | "together",
+    | "together"
+    | "matchLoudness",
 ) {
   return demo
     ? feature !== "voice" && feature !== "reading"
     : capabilities.includes(feature + ".1");
 }
-import type { Song } from "./state";
+import type { Item, Song } from "./state";
 import { forget } from "./savedDrafts";
+
+export type CallRequest = Omit<RequestData, "id"> & {
+  id?: string;
+  item?: Item;
+  listening?: boolean;
+  offline?: boolean;
+  matchLoudness?: boolean;
+  accept?: string[];
+};
 
 const recent = new Map<string, Song>();
 export function remember(song: Song) {
@@ -65,11 +75,22 @@ export const unlink = async () => {
   if (demo) setDemo(false);
   else await native.unlink();
 };
-export const call = <T>(request: Omit<RequestData, "id"> & { id?: string }) =>
-  demo
-    ? demoCall<T>({ id: "", ...request })
-    : native.call<T>(
-        request.type === "preview" || request.type === "snippet"
-          ? { ...request, accept: ["flac", "wav"] }
-          : request,
+const wantsAudio = (type: string) =>
+  type === "preview" || type === "snippet" || type === "core.keep";
+
+export const call = <T>(request: CallRequest) => {
+  if (demo) {
+    if (request.type === "core.downloads")
+      return Promise.resolve({ items: [] } as T);
+    if (request.type === "core.keep" || request.type === "core.remove")
+      return Promise.reject(
+        new Error("Offline downloads are unavailable in demo mode."),
       );
+    return demoCall<T>({ ...request, id: request.id ?? "" });
+  }
+  return native.call<T>(
+    wantsAudio(request.type)
+      ? { ...request, accept: ["flac", "wav"] }
+      : request,
+  );
+};

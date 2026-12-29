@@ -6,7 +6,7 @@ use inspect::Inspect;
 use measure::Cache;
 use script::{Ask, Reply, Running};
 use serde_json::{Value, json};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
 pub struct Options {
@@ -283,8 +283,7 @@ impl Workspace<'_> {
     }
     /// Hands the draft to the studio, which lands it in the open song.
     fn show(&self) {
-        let shown = &self.options.draft;
-        *shown.lock().unwrap_or_else(PoisonError::into_inner) = Some(self.draft.project.clone());
+        *lock(&self.options.draft) = Some(self.draft.project.clone());
     }
     /// Tells the client which IDs hold now, when that changed.
     fn describe(&self, result: &mut Value, before: &Project) {
@@ -318,9 +317,10 @@ impl Workspace<'_> {
             points + self.draft.points <= 4096,
             "4096 automation point limit"
         );
-        let raw = json!({"message":"","edits":edits}).to_string();
-        let p = Proposal::parse_scoped(
-            &raw,
+        let p = Proposal::apply_edits(
+            String::new(),
+            edits.to_vec(),
+            vec![],
             &self.draft.project,
             false,
             &self.scope,
@@ -506,9 +506,37 @@ impl Workspace<'_> {
         }
         let start = start.min(new.beats() - 1.).max(0.);
         let span = (start, measure::short(new, old, start, end.max(start + 4.)));
+        let known: Vec<_> = if (1..=8).contains(&mixed.len()) {
+            mixed
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    old.tracks
+                        .get(i)
+                        .is_some_and(|t| t.name == new.tracks[i].name)
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        let passage = |original, track| measure::Passage {
+            original,
+            from: span.0,
+            to: span.1,
+            track,
+        };
         let log = &self.options.log;
         let step = log.start("Checked the draft", Value::Null);
-        let checked = self.cache.check(new, old, span, self.sampler.cancel);
+        let checked = (|| -> Result<(String, bool)> {
+            if (1..=8).contains(&mixed.len()) {
+                // Render the mix and changed tracks (before and after) in one parallel batch.
+                let mut batch = vec![passage(true, None), passage(false, None)];
+                batch.extend(mixed.iter().map(|&i| passage(false, Some(i))));
+                batch.extend(known.iter().map(|&i| passage(true, Some(i))));
+                self.cache.measure(new, old, &batch, self.sampler.cancel)?;
+            }
+            self.cache.check(new, old, span, self.sampler.cancel)
+        })();
         let (fact, warn) = match checked {
             Ok(checked) => checked,
             Err(e) => {
@@ -522,19 +550,7 @@ impl Workspace<'_> {
         if (1..=8).contains(&mixed.len()) {
             let query = json!({"get":"levels","tracks":mixed,"from":span.0,"to":span.1});
             let mut levels = self.read(&serde_json::from_value(query)?)?;
-            let same = |i: &usize| {
-                old.tracks
-                    .get(*i)
-                    .is_some_and(|t| t.name == new.tracks[*i].name)
-            };
-            let known: Vec<_> = mixed.iter().copied().filter(same).collect();
-            let passage = |&i: &usize| measure::Passage {
-                original: true,
-                from: span.0,
-                to: span.1,
-                track: Some(i),
-            };
-            let passages: Vec<_> = known.iter().map(passage).collect();
+            let passages: Vec<_> = known.iter().map(|&i| passage(true, Some(i))).collect();
             let was = (self.cache).measure(new, old, &passages, self.sampler.cancel)?;
             for row in levels["rows"].as_array_mut().into_iter().flatten() {
                 let track = row["track"].as_u64();

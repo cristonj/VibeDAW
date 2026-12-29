@@ -7,6 +7,7 @@ use crate::{
     work::{Progress, Work},
 };
 use anyhow::{Result, bail};
+use std::collections::BTreeSet;
 
 /// The parts of the song an edit is made from.
 pub(crate) enum Reads {
@@ -144,6 +145,7 @@ pub(super) fn land(
         before,
         reads,
         again,
+        show: None,
     };
     finish(s, label.into(), s.tab(), edit, song, message);
 }
@@ -156,6 +158,13 @@ struct Edit {
     before: Arc<Project>,
     reads: Reads,
     again: Option<Again>,
+    show: Option<Show>,
+}
+/// A clip to select once it is there, unless something else was selected while
+/// the work ran.
+struct Show {
+    clip: u64,
+    from: (Option<u64>, Option<u64>),
 }
 enum Outcome {
     Song(Box<Project>, String),
@@ -222,6 +231,17 @@ pub(crate) fn start(
     again: Option<Again>,
     work: impl FnOnce(&mut Project, &Progress) -> Result<String> + Send + 'static,
 ) {
+    start_then(s, label, reads, again, None, work);
+}
+/// The same, and then selects the clip that `work` makes with this ID.
+pub(super) fn start_then(
+    s: &Studio,
+    label: &str,
+    reads: Reads,
+    again: Option<Again>,
+    clip: Option<ObjectId>,
+    work: impl FnOnce(&mut Project, &Progress) -> Result<String> + Send + 'static,
+) {
     let mut slot = s.edits.borrow_mut();
     if !slot.free() {
         return;
@@ -245,6 +265,10 @@ pub(crate) fn start(
             before,
             reads,
             again,
+            show: clip.map(|id| Show {
+                clip: id.0,
+                from: s.focused(),
+            }),
         }),
     });
 }
@@ -265,6 +289,28 @@ pub(crate) fn measure(
     }
 }
 
+/// Says on the next frame why work did not start.
+pub(super) fn refuse(s: &Studio, reason: String) {
+    s.edits.borrow_mut().refused = reason;
+}
+
+/// A track that was frozen while the work ran goes on playing its print, so what
+/// the work muted on it would sound twice.
+fn frozen_since<'a>(before: &Project, song: &Project, now: &'a Project) -> Option<&'a Track> {
+    let muted = |p: &Project| -> BTreeSet<u64> {
+        let clips = p.tracks.iter().flat_map(|t| &t.clips);
+        clips.filter(|c| c.muted).map(|c| c.id.0).collect()
+    };
+    let (old, new) = (muted(before), muted(song));
+    let live = |id| {
+        let mut tracks = before.tracks.iter();
+        tracks.any(|t| t.id.0 == id && t.frozen.is_none())
+    };
+    now.tracks.iter().find(|t| {
+        let mut clips = t.clips.iter().map(|c| c.id.0);
+        t.frozen.is_some() && live(t.id.0) && clips.any(|c| new.contains(&c) && !old.contains(&c))
+    })
+}
 /// The song with a finished edit in it. Fails when both changed one thing.
 fn merged(before: &Project, song: Project, now: &Project) -> Result<Project> {
     let untouched = before == now
@@ -276,6 +322,9 @@ fn merged(before: &Project, song: Project, now: &Project) -> Result<Project> {
             .all(|(a, b)| a.same_identity(b));
     if untouched {
         return Ok(song);
+    }
+    if let Some(t) = frozen_since(before, &song, now) {
+        bail!("Unfreeze {} first", t.name);
     }
     let (song, report) = crate::versions::land(before, &song, now);
     if !report.conflicts.is_empty() || report.alternates > 0 {
@@ -310,6 +359,11 @@ fn finish(
             s.status = message;
             s.failure = None;
             s.repair_selection();
+            if let Some(show) = edit.show.filter(|show| show.from == s.focused())
+                && let Some(&(i, j)) = find(s, &[show.clip]).first()
+            {
+                s.select(i, Some(j));
+            }
         }
         Err(e) => {
             let held = hold(edit, song, message, true);
@@ -421,7 +475,10 @@ fn held(ctx: &Context, s: &mut Studio) {
         if let Some(run) = h.edit.again {
             run(s);
         }
-        if !s.edits.borrow().busy() {
+        let slot = s.edits.borrow();
+        let gone = !slot.busy() && slot.refused.is_empty();
+        drop(slot);
+        if gone {
             s.status = "The clip or track is gone".into();
         }
     } else if !discard {

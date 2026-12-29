@@ -2,7 +2,7 @@
 use super::*;
 use crate::providers::Activity;
 
-fn clock(d: Duration) -> String {
+pub(super) fn clock(d: Duration) -> String {
     let s = d.as_secs();
     format!("{}:{:02}", s / 60, s % 60)
 }
@@ -175,11 +175,15 @@ fn timeline(ui: &mut Ui, now: Activity, steps: &[(&str, Duration)], elapsed: Opt
             p.layout_no_wrap(clock(at), FontId::monospace(11.), DIM)
         };
         let end = pos2(r.right(), dot.y);
-        let mut job =
-            text::LayoutJob::simple_singleline(stage.into(), FontId::proportional(13.), color);
-        job.wrap = text::TextWrapping::truncate_at_width(r.width() - stamp.size().x - 26.);
-        let g = p.layout_job(job);
-        p.galley(ink_origin(&g, dot + vec2(12., 0.), Align::Min), g, color);
+        truncated_text(
+            p,
+            dot + vec2(12., 0.),
+            Align::Min,
+            stage,
+            FontId::proportional(13.),
+            color,
+            r.width() - stamp.size().x - 26.,
+        );
         p.galley(ink_origin(&stamp, end, Align::Max), stamp, DIM);
     }
     if quiet {

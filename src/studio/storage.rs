@@ -247,14 +247,7 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn finish(s: &mut Studio, ctx: &Context) {
-        let timeout = std::time::Instant::now() + Duration::from_secs(5);
-        while s.file_job.is_some() {
-            s.poll_files(ctx);
-            assert!(std::time::Instant::now() < timeout);
-            std::thread::yield_now();
-        }
-    }
+    use testkit::finish_files;
     #[test]
     fn web_import_needs_save_even_after_undo() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -264,9 +257,9 @@ mod tests {
             r#"{"format":"vibe-project","version":1,"project":{"name":"Web","bpm":108,"tracks":[],"annotations":[]},"samples":[]}"#,
         )?;
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut s = testkit::studio(&ctx);
         s.open(&path);
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(s.dirty && s.path.is_none());
         assert!(!s.error.as_deref().unwrap().contains("embedded audio"));
         s.error = None;
@@ -278,7 +271,7 @@ mod tests {
         assert!(s.dirty && s.path.is_none());
         s.path = Some(dir.path().join("desktop.vibe"));
         s.save(false, None);
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(!s.dirty);
         assert!(files::load(&path)?.1);
         Ok(())
@@ -289,7 +282,7 @@ mod tests {
         let path = dir.path().join("named.vibe");
         let ctx = Context::default();
         let frame = eframe::Frame::_new_kittest();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut s = testkit::studio(&ctx);
         s.pending = Some(Action::Close);
         s.save(false, Some(Action::Close));
         s.poll_picker(&ctx, &frame);
@@ -298,7 +291,7 @@ mod tests {
         answer.send(vec![path.clone()]).unwrap();
         s.poll_picker(&ctx, &frame);
         assert!(s.pending.is_none());
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(matches!(s.action, Some(Action::Close)) && !s.dirty);
         assert_eq!(files::load(&path)?.0, s.project);
         Ok(())
@@ -308,14 +301,14 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let (own, copy) = (dir.path().join("own.vibe"), dir.path().join("copy.vibe"));
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut s = testkit::studio(&ctx);
         s.path = Some(own.clone());
         s.save(false, None);
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         s.project.bpm = 128.;
         s.changed();
         s.export_project(&copy)?;
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(s.error.is_none() && s.dirty);
         assert_eq!(s.path.as_ref(), Some(&own));
         assert_eq!(files::load(&copy)?.0, s.project);
@@ -329,11 +322,11 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("demo.vibe");
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let mut s = testkit::studio(&ctx);
         s.path = Some(path.clone());
         s.save(false, Some(Action::Close));
         s.project.bpm = 128.;
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(s.dirty && !s.closing && matches!(s.action.take(), Some(Action::Close)));
         assert_eq!(files::load(&path)?.0.bpm, 96.);
         s.open(&path);
@@ -342,11 +335,11 @@ mod tests {
         std::fs::copy(&path, &copy)?;
         s.open(&copy);
         s.project.bpm = 141.;
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(s.error.take().is_some());
         assert_eq!(s.project.bpm, 141.);
         s.open(&copy);
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert_eq!(s.project.bpm, 96.);
         assert!(!s.dirty);
         s.open(&path);

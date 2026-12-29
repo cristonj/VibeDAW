@@ -25,12 +25,7 @@ pub(crate) fn check() -> Result<()> {
     let mut args = std::env::args_os().skip(2);
     let bundle = PathBuf::from(args.next().context("No plug-in to check")?);
     let answer = PathBuf::from(args.next().context("Nowhere to answer")?);
-    #[cfg(windows)]
-    // SAFETY: sets this process's own error mode. A crash then ends it without a dialog.
-    unsafe {
-        use windows_sys::Win32::System::Diagnostics::Debug::*;
-        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-    }
+    suppress_crash_dialogs();
     // Vibe may be gone by the time this one hangs.
     std::thread::spawn(|| {
         std::thread::sleep(PATIENCE * 2);
@@ -41,10 +36,13 @@ pub(crate) fn check() -> Result<()> {
     Ok(())
 }
 
-fn command(bundle: &Path, answer: &Path) -> Result<Command> {
-    let mut command = Command::new(std::env::current_exe()?);
-    command.arg(FLAG).arg(bundle).arg(answer);
-    Ok(command)
+fn suppress_crash_dialogs() {
+    #[cfg(windows)]
+    // SAFETY: sets this process's own error mode. A crash then ends it without a dialog.
+    unsafe {
+        use windows_sys::Win32::System::Diagnostics::Debug::*;
+        SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    }
 }
 
 /// What one bundle holds, from a process that may crash or hang.
@@ -96,13 +94,16 @@ pub(crate) type Survey = (Vec<Arc<Entry>>, Vec<(PathBuf, String)>);
 
 /// Loads every bundle in `paths`. It returns when all are done or stopped.
 pub(crate) fn survey(paths: &[PathBuf], progress: &Progress) -> Result<Survey> {
-    survey_with(paths, progress, PATIENCE, command)
+    survey_with(paths, progress, |bundle, answer| {
+        let mut command = Command::new(std::env::current_exe()?);
+        command.arg(FLAG).arg(bundle).arg(answer);
+        ask(command, answer, PATIENCE, &progress.stop)
+    })
 }
 fn survey_with(
     paths: &[PathBuf],
     progress: &Progress,
-    patience: Duration,
-    command: impl Fn(&Path, &Path) -> Result<Command> + Sync,
+    inspect_bundle: impl Fn(&Path, &Path) -> Result<Vec<Arc<Entry>>> + Sync,
 ) -> Result<Survey> {
     let folder = tempfile::tempdir()?;
     let next = AtomicUsize::new(0);
@@ -114,8 +115,7 @@ fn survey_with(
                     let i = next.fetch_add(1, Relaxed);
                     let Some(path) = paths.get(i) else { break };
                     let answer = folder.path().join(format!("{i}.json"));
-                    let found = command(path, &answer)
-                        .and_then(|c| ask(c, &answer, patience, &progress.stop));
+                    let found = inspect_bundle(path, &answer);
                     if progress.stop.load(Relaxed) && found.is_err() {
                         break;
                     }
@@ -146,7 +146,11 @@ mod tests {
         };
         match std::env::var("VIBE_SURVEY_KIND").unwrap().as_str() {
             "hangs" => std::thread::sleep(Duration::from_secs(60)),
-            "crashes" => std::process::abort(),
+            "crashes" => {
+                // Match the scan process. A Windows error dialog would hide the exit.
+                suppress_crash_dialogs();
+                std::process::abort()
+            }
             name => {
                 let entry = Entry {
                     path: "C:/a.vst3".into(),
@@ -168,13 +172,18 @@ mod tests {
             .map(PathBuf::from)
             .collect();
         let progress = Progress::default();
-        let patience = Duration::from_secs(8);
-        let (found, failed) = survey_with(&paths, &progress, patience, |path, answer| {
+        let (found, failed) = survey_with(&paths, &progress, |path, answer| {
             let mut c = Command::new(std::env::current_exe()?);
             c.args(["--exact", "plugins::survey::tests::stand_in"])
                 .env("VIBE_SURVEY_KIND", path)
                 .env("VIBE_SURVEY_ANSWER", answer);
-            Ok(c)
+            // Only the known hang needs a short clock. Let real children start on busy runners.
+            let patience = if path == Path::new("hangs") {
+                Duration::from_millis(100)
+            } else {
+                PATIENCE
+            };
+            ask(c, answer, patience, &progress.stop)
         })
         .unwrap();
         let mut names: Vec<_> = found.iter().map(|e| e.name.as_str()).collect();

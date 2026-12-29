@@ -474,31 +474,16 @@ fn same_name_and_count_proposals_identify_the_position() -> Result<()> {
 }
 #[test]
 fn duplicate_refuses_overlap_then_undo_restores_free_copy() {
-    use crate::studio::{Action, Studio};
-    use eframe::{App, egui::*};
+    use crate::studio::{Action, Studio, testkit};
+    use eframe::egui::*;
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-    let mut frame = eframe::Frame::_new_kittest();
-    let mut tick = |s: &mut Studio, events| {
-        let _ = ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
-                modifiers: Modifiers::COMMAND,
-                events,
-                ..Default::default()
-            },
-            |ctx| s.update(ctx, &mut frame),
-        );
+    let mut s = testkit::studio(&ctx);
+    let tick = |s: &mut Studio, events| {
+        let mut raw = testkit::window(vec2(1440., 900.), 1., events);
+        raw.modifiers = Modifiers::COMMAND;
+        let _ = testkit::run(s, &ctx, raw);
     };
-    let key = |pressed| {
-        vec![Event::Key {
-            key: Key::D,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::COMMAND,
-        }]
-    };
+    let key = |pressed| vec![testkit::key_event(Key::D, pressed, Modifiers::COMMAND)];
     let baseline = s.project.clone();
     s.select(0, Some(0));
     tick(&mut s, key(true));
@@ -530,11 +515,10 @@ fn duplicate_refuses_overlap_then_undo_restores_free_copy() {
 }
 #[test]
 fn scrolling_tracks_preserves_the_bar_ruler_and_cues() {
-    use crate::studio::Studio;
-    use eframe::{App, egui::*};
+    use crate::studio::testkit::{self, Drawn};
+    use eframe::egui::*;
     let ctx = Context::default();
-    let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-    let mut frame = eframe::Frame::_new_kittest();
+    let mut studio = testkit::studio(&ctx);
     for i in 5..48 {
         studio
             .project
@@ -544,24 +528,15 @@ fn scrolling_tracks_preserves_the_bar_ruler_and_cues() {
     let mut time = 0.;
     let mut tick = |events| {
         time += 1. / 60.;
-        ctx.run(
-            RawInput {
-                time: Some(time),
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
-                events,
-                ..Default::default()
-            },
-            |ctx| studio.update(ctx, &mut frame),
-        )
+        let mut raw = testkit::window(vec2(1440., 900.), 1., events);
+        raw.time = Some(time);
+        testkit::run(&mut studio, &ctx, raw)
     };
+    // Exclude the mixer, which also shows the same track names.
     let find = |ui: &FullOutput, name: &str| {
-        ui.shapes.iter().find_map(|s| match &s.shape {
-            // The mixer also contains the same track names in its lower dock.
-            Shape::Text(t) if t.galley.text() == name && t.pos.y < 540. && t.pos.x < 300. => {
-                Some(t.pos)
-            }
-            _ => None,
-        })
+        ui.texts(name)
+            .map(|(_, t)| t.pos)
+            .find(|p| p.y < 540. && p.x < 300.)
     };
     for _ in 0..3 {
         let _ = tick(vec![]);
@@ -571,11 +546,7 @@ fn scrolling_tracks_preserves_the_bar_ruler_and_cues() {
     for _ in 0..8 {
         let _ = tick(vec![
             Event::PointerMoved(pos),
-            Event::MouseWheel {
-                unit: MouseWheelUnit::Point,
-                delta: vec2(0., -150.),
-                modifiers: Modifiers::NONE,
-            },
+            testkit::wheel(-150., Modifiers::NONE),
         ]);
     }
     let scrolled = tick(vec![]);
@@ -587,54 +558,29 @@ fn scrolling_tracks_preserves_the_bar_ruler_and_cues() {
 }
 #[test]
 fn native_ui_switches_editors_and_toggles_mute() {
-    use crate::studio::{Dock, Studio};
-    use eframe::{App, egui::*};
+    use crate::studio::{
+        Dock, Studio,
+        testkit::{self, Drawn},
+    };
+    use eframe::egui::*;
     let ctx = Context::default();
-    let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-    let mut frame = eframe::Frame::_new_kittest();
-    let tick = |studio: &mut Studio, frame: &mut eframe::Frame, events| {
-        ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440., 900.))),
-                events,
-                ..Default::default()
-            },
-            |ctx| studio.update(ctx, frame),
-        )
+    let mut studio = testkit::studio(&ctx);
+    let tick = |studio: &mut Studio, events| {
+        testkit::run(studio, &ctx, testkit::window(vec2(1440., 900.), 1., events))
     };
     for _ in 0..3 {
-        let _ = tick(&mut studio, &mut frame, vec![]);
+        let _ = tick(&mut studio, vec![]);
     }
-    let out = tick(&mut studio, &mut frame, vec![]);
-    let label = |text: &str| {
-        out.shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                Shape::Text(t) if t.galley.text() == text => {
-                    Some(t.galley.mesh_bounds.center() + t.pos.to_vec2())
-                }
-                _ => None,
-            })
-            .min_by(|a, b| a.y.total_cmp(&b.y))
-            .unwrap_or_else(|| panic!("Missing {text}"))
-    };
-    let mut click = |studio: &mut Studio, pos| {
+    let out = tick(&mut studio, vec![]);
+    let label = |text: &str| out.spot(text, |p| p.y);
+    let click = |studio: &mut Studio, pos| {
         for pressed in [true, false] {
             let _ = tick(
                 studio,
-                &mut frame,
-                vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
+                vec![Event::PointerMoved(pos), testkit::left(pos, pressed)],
             );
         }
-        let _ = tick(studio, &mut frame, vec![]);
+        let _ = tick(studio, vec![]);
     };
     click(&mut studio, label("M"));
     assert!(studio.project.tracks[0].mute);

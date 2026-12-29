@@ -387,63 +387,34 @@ pub(super) fn file_size(bytes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::App;
+    use testkit::*;
 
     #[test]
     fn missing_ffmpeg_disables_only_lossy_formats_and_explains_why() {
         let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-        let mut frame = eframe::Frame::_new_kittest();
+        let mut s = studio(&ctx);
         s.mix.open = true;
         // Open already for this song, or it would look for the real FFmpeg.
         s.mix.was_open = true;
         s.mix.song = Some(s.workspace.id);
         s.mix.ffmpeg = Some(false);
-        let mut run = |s: &mut Studio, events: Vec<Event>| {
-            ctx.run(
-                RawInput {
-                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200., 800.))),
-                    events,
-                    ..Default::default()
-                },
-                |ctx| s.update(ctx, &mut frame),
-            )
-        };
-        run(&mut s, vec![]);
-        let out = run(&mut s, vec![]);
-        let find = |out: &FullOutput, text: &str| {
-            out.shapes.iter().find_map(|sh| match &sh.shape {
-                Shape::Text(t) if t.galley.text() == text => {
-                    Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()).center())
-                }
-                _ => None,
-            })
-        };
-        assert!(find(&out, "MP3, AAC, Opus and Vorbis need FFmpeg").is_some());
-        assert!(find(&out, "Get FFmpeg").is_some());
-        let mut click = |s: &mut Studio, pos: Pos2| {
-            for pressed in [true, false] {
-                run(
-                    s,
-                    vec![
-                        Event::PointerMoved(pos),
-                        Event::PointerButton {
-                            pos,
-                            button: PointerButton::Primary,
-                            pressed,
-                            modifiers: Modifiers::NONE,
-                        },
-                    ],
-                );
+        let tick = |s: &mut Studio, events| run(s, &ctx, window(vec2(1200., 800.), 1., events));
+        tick(&mut s, vec![]);
+        let out = tick(&mut s, vec![]);
+        out.ink("MP3, AAC, Opus and Vorbis need FFmpeg");
+        out.ink("Get FFmpeg");
+        let choose = |s: &mut Studio, name: &str| {
+            for events in click(out.ink(name).center()) {
+                tick(s, events);
             }
-            run(s, vec![]);
+            tick(s, vec![]);
         };
         // Native FLAC and AIFF stay clickable; FFmpeg-only MP3 stays disabled.
-        click(&mut s, find(&out, "FLAC").unwrap());
+        choose(&mut s, "FLAC");
         assert_eq!(s.mix.options.format, Format::Flac);
-        click(&mut s, find(&out, "AIFF").unwrap());
+        choose(&mut s, "AIFF");
         assert_eq!(s.mix.options.format, Format::Aiff);
-        click(&mut s, find(&out, "MP3").unwrap());
+        choose(&mut s, "MP3");
         assert_eq!(s.mix.options.format, Format::Aiff);
     }
 }

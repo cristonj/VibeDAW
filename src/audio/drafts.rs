@@ -225,6 +225,21 @@ impl Drafts {
     }
 }
 
+#[cfg(test)]
+fn sparse_window(full: &Recording, audio: &Sample, from: f64, to: f64) -> Recording {
+    let ranges = full.heard(from, to);
+    let frames = ranges
+        .iter()
+        .flat_map(|r| audio.frames[r.clone()].iter().copied())
+        .collect();
+    let mut draft = full.clone();
+    draft.sample = Sample::sparse(frames, audio.rate);
+    draft.windows = Some(Arc::new(Windows {
+        count: audio.frames.len(),
+        ranges,
+    }));
+    draft
+}
 #[test]
 fn window_covers_interpolation_and_crossfade_across_loop() {
     let audio = Sample::transient((0..1000).map(|i| [i as f32; 2]).collect(), 1000);
@@ -232,17 +247,7 @@ fn window_covers_interpolation_and_crossfade_across_loop() {
     c.repeat = true;
     let mut full = Recording::new(audio.clone(), &c);
     full.looped = Some((100., 700., 100.));
-    let ranges = full.heard(0.65, 0.83);
-    let frames = ranges
-        .iter()
-        .flat_map(|r| audio.frames[r.clone()].iter().copied())
-        .collect();
-    let mut draft = full.clone();
-    draft.sample = Sample::sparse(frames, 1000);
-    draft.windows = Some(Arc::new(Windows {
-        count: 1000,
-        ranges,
-    }));
+    let draft = sparse_window(&full, &audio, 0.65, 0.83);
     for i in 1300..1660 {
         let t = i as f64 / 2000.;
         assert_eq!(draft.frame(t, 1.), full.frame(t, 1.));
@@ -265,17 +270,7 @@ fn window_covers_a_hard_loop_seam() {
             (0.98, 0.99),
             (1.001, 1.01),
         ] {
-            let ranges = full.heard(from, to);
-            let frames = ranges
-                .iter()
-                .flat_map(|r| audio.frames[r.clone()].iter().copied())
-                .collect();
-            let mut draft = full.clone();
-            draft.sample = Sample::sparse(frames, 1000);
-            draft.windows = Some(Arc::new(Windows {
-                count: 1000,
-                ranges,
-            }));
+            let draft = sparse_window(&full, &audio, from, to);
             for i in 0..=((to - from) * 3000.) as usize {
                 let t = from + i as f64 / 3000.;
                 assert_eq!(draft.frame(t, 1.), full.frame(t, 1.), "{t}");

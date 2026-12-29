@@ -543,7 +543,7 @@ impl EditRate {
                 ui.set_width(ui.available_width());
                 ui.add(
                     Label::new(title(
-                        &format!("{}  ·  {}", name(producer, self.provider), self.id),
+                        format!("{}  ·  {}", name(producer, self.provider), self.id),
                         13.,
                     ))
                     .truncate(),

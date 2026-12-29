@@ -368,19 +368,12 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use testkit::finish_files;
 
     fn studio() -> (Studio, Context, tempfile::TempDir) {
         let ctx = Context::default();
-        let s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let s = testkit::studio(&ctx);
         (s, ctx, tempfile::tempdir().unwrap())
-    }
-    fn finish(s: &mut Studio, ctx: &Context) {
-        let timeout = std::time::Instant::now() + Duration::from_secs(10);
-        while s.file_job.is_some() {
-            s.poll_files(ctx);
-            assert!(std::time::Instant::now() < timeout);
-            std::thread::yield_now();
-        }
     }
     fn wav(path: &Path) {
         let sample = files::Sample::from_frames(vec![[0.2, -0.2]; 4800], 48_000).unwrap();
@@ -400,7 +393,7 @@ mod tests {
         s.beat = 8.;
         s.drops = paths;
         s.take_drops();
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         let new = &s.project.tracks[before.tracks.len()..];
         assert_eq!(new.len(), 2);
         assert_eq!([&*new[0].name, &*new[1].name], ["Take 9", "Take 10"]);
@@ -424,7 +417,7 @@ mod tests {
         midi::export(&song, &path)?;
         let before = s.project.clone();
         s.import(vec![path.clone()])?;
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         if let Some(q) = s.question.take() {
             drop(q);
         }
@@ -433,7 +426,7 @@ mod tests {
         midi::import(&mut plain, &std::fs::read(&path)?)?;
         s.project = before.clone();
         s.import_at(vec![path], Place { beat, track: None })?;
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(s.question.is_none(), "the song keeps its tempo");
         assert_eq!(s.project.bpm, before.bpm);
         assert_eq!(s.project.tracks.len(), plain.tracks.len());
@@ -484,7 +477,7 @@ mod tests {
                 return false;
             };
             s.perform(action).unwrap();
-            finish(s, &ctx);
+            finish_files(s, &ctx);
             true
         };
         s.arriving = paths.to_vec();
@@ -515,14 +508,14 @@ mod tests {
         let mut fast = Project::demo();
         midi::export(&fast, &path)?;
         s.import(vec![path.clone()])?;
-        finish(&mut s, &ctx);
+        finish_files(&mut s, &ctx);
         assert!(s.question.is_none(), "the tempos already match");
         fast.bpm = 150.;
         midi::export(&fast, &path)?;
         let own = s.project.bpm;
         for (choice, expected) in [(false, own), (true, 150.)] {
             s.import(vec![path.clone()])?;
-            finish(&mut s, &ctx);
+            finish_files(&mut s, &ctx);
             let Some(Question::MidiTempo(request)) = s.question.take() else {
                 panic!("the tempo differs")
             };
@@ -530,7 +523,7 @@ mod tests {
                 midi_tempo: Some(choice),
                 ..request
             })?;
-            finish(&mut s, &ctx);
+            finish_files(&mut s, &ctx);
             assert!((s.project.bpm - expected).abs() < 0.01);
         }
         Ok(())

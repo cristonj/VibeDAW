@@ -243,6 +243,9 @@ impl Studio {
                     } else {
                         label(ui, "Drag the bottom of the ruler to loop bars");
                     }
+                    if menu::clicked(ui, "Build a song from this loop") {
+                        self.build_from_loop(ui.ctx());
+                    }
                     context::submenu(ui, "Time selection and song tools", |ui| {
                         range_state.menu(ui, self)
                     });

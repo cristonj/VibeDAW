@@ -17,24 +17,31 @@ fn body(ui: &mut Ui, words: &str) -> Response {
     r
 }
 /// A surface over everything, which never takes the keyboard by itself.
-fn card(ctx: &Context, id: &str, at: Pos2, width: f32, content: impl FnOnce(&mut Ui)) -> Rect {
+fn float(
+    ctx: &Context,
+    id: &str,
+    at: Pos2,
+    radius: f32,
+    margin: Margin,
+    content: impl FnOnce(&mut Ui),
+) -> Rect {
     let area = Area::new(Id::new(id))
         .order(Order::Tooltip)
         .fixed_pos(at)
         .constrain(true)
         .fade_in(ctx.style().animation_time > 0.);
-    let shown = area.show(ctx, |ui| {
-        Frame::window(&ctx.style())
-            .fill(FLOATING)
-            .corner_radius(12.)
-            .inner_margin(Margin::symmetric(14, 12))
-            .show(ui, |ui| {
-                ui.set_width(width - 28.);
-                ui.spacing_mut().item_spacing = vec2(6., 8.);
-                content(ui);
-            });
-    });
-    shown.response.rect
+    let face = Frame::window(&ctx.style())
+        .fill(FLOATING)
+        .corner_radius(radius)
+        .inner_margin(margin);
+    area.show(ctx, |ui| face.show(ui, content)).response.rect
+}
+fn card(ctx: &Context, id: &str, at: Pos2, width: f32, content: impl FnOnce(&mut Ui)) -> Rect {
+    float(ctx, id, at, 12., Margin::symmetric(14, 12), |ui| {
+        ui.set_width(width - 28.);
+        ui.spacing_mut().item_spacing = vec2(6., 8.);
+        content(ui);
+    })
 }
 /// The size a card had, so the next frame can place it well.
 fn last_size(ctx: &Context, id: &str, or: Vec2) -> Vec2 {
@@ -45,13 +52,7 @@ fn last_size(ctx: &Context, id: &str, or: Vec2) -> Vec2 {
 /// Beside the targets if there is room, else where it covers the least.
 fn beside(screen: Rect, targets: &[Rect], size: Vec2) -> Pos2 {
     let safe = screen.shrink(12.);
-    let fit = |at: Pos2| {
-        let x =
-            at.x.clamp(safe.left(), (safe.right() - size.x).max(safe.left()));
-        let y =
-            at.y.clamp(safe.top(), (safe.bottom() - size.y).max(safe.top()));
-        pos2(x, y)
-    };
+    let fit = |at| keep_inside(safe, at, size);
     let Some(first) = targets.first() else {
         return fit(safe.center_bottom() - vec2(size.x / 2., size.y + 34.));
     };
@@ -431,25 +432,13 @@ impl Studio {
             screen.center().x - size.x / 2.,
             screen.bottom() - size.y - 40.,
         );
-        let area = Area::new(Id::new(id))
-            .order(Order::Tooltip)
-            .fixed_pos(at)
-            .constrain(true)
-            .fade_in(ctx.style().animation_time > 0.);
-        let shown = area.show(ctx, |ui| {
-            Frame::window(&ctx.style())
-                .fill(FLOATING)
-                .corner_radius(10.)
-                .inner_margin(Margin::symmetric(12, 7))
-                .show(ui, |ui| {
-                    ui.set_max_width((screen.width() - 60.).min(620.));
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.;
-                        content(ui);
-                    });
-                });
-        });
-        shown.response.rect
+        float(ctx, id, at, 10., Margin::symmetric(12, 7), |ui| {
+            ui.set_max_width((screen.width() - 60.).min(620.));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
+                content(ui);
+            });
+        })
     }
 }
 fn quiet(ui: &mut Ui, name: &str) -> Response {

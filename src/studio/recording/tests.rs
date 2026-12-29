@@ -1,35 +1,17 @@
 //! Check recording state and take handling without a live input device.
 
 use super::*;
-use eframe::App;
-
-fn studio(ctx: &Context) -> Studio {
-    Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()))
-}
+use testkit::*;
 
 fn tick(s: &mut Studio, ctx: &Context, scale: f32, events: Vec<Event>) -> FullOutput {
-    let mut raw = RawInput {
-        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
-        events,
-        ..Default::default()
-    };
-    raw.viewports
-        .get_mut(&ViewportId::ROOT)
-        .unwrap()
-        .native_pixels_per_point = Some(scale);
-    ctx.run(raw, |ctx| s.update(ctx, &mut eframe::Frame::_new_kittest()))
+    run(s, ctx, window(vec2(1000., 680.), scale, events))
 }
-
-fn ink(out: &FullOutput, text: &str) -> Rect {
-    out.shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.text() == text => {
-                Some(t.galley.mesh_bounds.translate(t.pos.to_vec2()))
-            }
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("Missing visible label {text:?}"))
+/// Enough frames for a window to find its size.
+fn settle(s: &mut Studio, ctx: &Context, scale: f32) -> FullOutput {
+    for _ in 0..3 {
+        tick(s, ctx, scale, vec![]);
+    }
+    tick(s, ctx, scale, vec![])
 }
 
 fn sample() -> Result<Take> {
@@ -50,17 +32,6 @@ fn sample() -> Result<Take> {
         samples: vec![sample],
         notice: None,
     })
-}
-
-/// The middle of a label's capitals, the line that a row shares.
-fn caps(out: &FullOutput, caption: &str) -> f32 {
-    out.shapes
-        .iter()
-        .find_map(|s| match &s.shape {
-            Shape::Text(t) if t.galley.text() == caption => Some(cap_center(t)),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("No visible {caption:?}"))
 }
 
 #[test]
@@ -112,19 +83,9 @@ fn escape_keeps_audio_and_discard_leaves_project_alone() -> Result<()> {
     s.recording.example();
     let (capture, tx) = Capture::simulated();
     s.recording.live = Some(capture);
-    for _ in 0..3 {
-        tick(&mut s, &ctx, 1., vec![]);
-    }
-    let out = tick(&mut s, &ctx, 1., vec![]);
-    assert!(ink(&out, "Stop & keep").left() > ink(&out, "Discard").right());
-    let key = Event::Key {
-        key: Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    };
-    tick(&mut s, &ctx, 1., vec![key]);
+    let out = settle(&mut s, &ctx, 1.);
+    assert!(out.ink("Stop & keep").left() > out.ink("Discard").right());
+    tick(&mut s, &ctx, 1., vec![key_down(Key::Escape)]);
     assert!(s.recording.live.as_ref().unwrap().finishing());
     assert!(s.recording.close_after);
     tx.send(Ok(Some(sample()?))).unwrap();
@@ -149,18 +110,15 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
         let ctx = Context::default();
         let mut s = studio(&ctx);
         s.recording.example();
-        for _ in 0..3 {
-            tick(&mut s, &ctx, scale, vec![]);
-        }
-        let out = tick(&mut s, &ctx, scale, vec![]);
+        let out = settle(&mut s, &ctx, scale);
         let row = |items: &[&str]| {
             let mut end = 0.;
-            let center = caps(&out, items[0]);
+            let center = out.caps(items[0]);
             for caption in items {
-                let r = ink(&out, caption);
+                let r = out.ink(caption);
                 assert!(r.left() > end && r.right() < 1000., "{caption:?} {r:?}");
                 assert!(
-                    (caps(&out, caption) - center).abs() * scale <= 1.1,
+                    (out.caps(caption) - center).abs() * scale <= 1.1,
                     "{caption:?} at {scale}×"
                 );
                 end = r.right();
@@ -170,25 +128,12 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
         row(&["Studio microphone", "Rescan"]);
         row(&["Input 1 (mono)", "into", "New audio track"]);
         row(&["Cancel", "Check levels"]);
-        let pos = ink(&out, "Input 1 (mono)").center();
-        for pressed in [true, false] {
-            tick(
-                &mut s,
-                &ctx,
-                scale,
-                vec![
-                    Event::PointerMoved(pos),
-                    Event::PointerButton {
-                        pos,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-            );
+        let pos = out.ink("Input 1 (mono)").center();
+        for events in click(pos) {
+            tick(&mut s, &ctx, scale, events);
         }
         let menu = tick(&mut s, &ctx, scale, vec![]);
-        let stereo = ink(&menu, "Inputs 1 + 2 (stereo)");
+        let stereo = menu.ink("Inputs 1 + 2 (stereo)");
         assert!(stereo.bottom() < 680. && stereo.top() > pos.y);
         assert!(s.recording.live.is_none());
     }
@@ -201,21 +146,8 @@ fn record_follows_the_selected_track_and_what_is_plugged_in() {
     s.reset(Project::demo(), None);
     s.select(0, None);
     let press = |s: &mut Studio, at: Pos2| {
-        for pressed in [true, false] {
-            tick(
-                s,
-                &ctx,
-                1.,
-                vec![
-                    Event::PointerMoved(at),
-                    Event::PointerButton {
-                        pos: at,
-                        button: PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ],
-            );
+        for events in click(at) {
+            tick(s, &ctx, 1., events);
         }
         tick(s, &ctx, 1., vec![]);
         tick(s, &ctx, 1., vec![])
@@ -224,13 +156,13 @@ fn record_follows_the_selected_track_and_what_is_plugged_in() {
     s.open_recording();
     tick(&mut s, &ctx, 1., vec![]);
     let out = tick(&mut s, &ctx, 1., vec![]);
-    ink(&out, "Record audio");
-    let out = press(&mut s, ink(&out, "MIDI keyboard").center());
-    ink(&out, "Record notes");
-    ink(&out, "USB piano");
-    let out = press(&mut s, ink(&out, "Microphone or instrument").center());
-    ink(&out, "Record audio");
-    press(&mut s, ink(&out, "Cancel").center());
+    out.ink("Record audio");
+    let out = press(&mut s, out.ink("MIDI keyboard").center());
+    out.ink("Record notes");
+    out.ink("USB piano");
+    let out = press(&mut s, out.ink("Microphone or instrument").center());
+    out.ink("Record audio");
+    press(&mut s, out.ink("Cancel").center());
     assert!(!s.recording.open);
     // An audio track can't play notes. The first instrument takes them.
     s.project
@@ -295,16 +227,6 @@ fn takes_are_numbered_after_their_track() -> Result<()> {
     Ok(())
 }
 
-fn keyed(key: Key) -> Event {
-    Event::Key {
-        key,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Modifiers::NONE,
-    }
-}
-
 #[test]
 fn the_first_take_asks_and_later_ones_start_at_once() {
     let ctx = Context::default();
@@ -312,15 +234,9 @@ fn the_first_take_asks_and_later_ones_start_at_once() {
     s.reset(Project::demo(), None);
     s.select(0, None);
     s.record_now();
-    for _ in 0..3 {
-        tick(&mut s, &ctx, 1., vec![]);
-    }
-    let out = tick(&mut s, &ctx, 1., vec![]);
-    ink(&out, "Record audio");
-    ink(
-        &out,
-        "Next time Record starts right away. Right-click it for these options.",
-    );
+    let out = settle(&mut s, &ctx, 1.);
+    out.ink("Record audio");
+    out.ink("Next time Record starts right away. Right-click it for these options.");
     s.recording.plan.count = 2;
     s.recording.backing = false;
     s.remember_recording();
@@ -354,14 +270,11 @@ fn a_take_that_joins_the_song_lets_it_play_on_when_record_is_pressed_again() -> 
         s.recording.live = Some(capture);
         (s.recording.direct, s.recording.joined, s.playing) = (true, true, true);
         s.recording.start = 6.;
-        for _ in 0..3 {
-            tick(&mut s, &ctx, 1., vec![]);
-        }
-        let out = tick(&mut s, &ctx, 1., vec![]);
-        ink(&out, "Recording");
-        ink(&out, "Stop & keep");
+        let out = settle(&mut s, &ctx, 1.);
+        out.ink("Recording");
+        out.ink("Stop & keep");
         assert!(s.playing);
-        tick(&mut s, &ctx, 1., vec![keyed(key)]);
+        tick(&mut s, &ctx, 1., vec![key_down(key)]);
         assert!(s.recording.live.as_ref().unwrap().finishing());
         assert_eq!(s.playing, plays);
         tx.send(Ok(Some(sample()?))).unwrap();
@@ -402,12 +315,9 @@ fn both_pages_keep_the_tabs_and_count_in_where_they_are() {
     let mut spots = vec![];
     for notes in [false, true] {
         s.begin_recording(notes, false);
-        for _ in 0..3 {
-            tick(&mut s, &ctx, 1., vec![]);
-        }
-        let out = tick(&mut s, &ctx, 1., vec![]);
+        let out = settle(&mut s, &ctx, 1.);
         spots.push(
-            ["MIDI keyboard", "Count-in", "Cancel"].map(|name| ink(&out, name).center().y.round()),
+            ["MIDI keyboard", "Count-in", "Cancel"].map(|name| out.ink(name).center().y.round()),
         );
         s.recording.open = false;
         s.recording.midi = Default::default();

@@ -64,16 +64,27 @@ export function ProducerTools({
     };
   }, [id, thread, retry]);
   if (!data)
-    return error ? (
-      <Button
-        label="Retry loading models"
-        compact
-        on={() => refresh((n) => n + 1)}
-      />
-    ) : (
-      <Txt role="caption" color={c.muted}>
-        Loading models…
-      </Txt>
+    return (
+      <View
+        style={{
+          minHeight: 44,
+          marginBottom: 4,
+          paddingHorizontal: 5,
+          justifyContent: "center",
+        }}
+      >
+        {error ? (
+          <Button
+            label="Retry loading models"
+            compact
+            on={() => refresh((n) => n + 1)}
+          />
+        ) : (
+          <Txt role="caption" color={c.muted}>
+            Loading models…
+          </Txt>
+        )}
+      </View>
     );
   const { model, effort } = choice ?? data;
   const provider = choice?.provider ?? data.provider;
@@ -111,8 +122,13 @@ export function ProducerTools({
         </Pressable>
         {data.tracks.length > 0 && (
           <Pressable
-            accessibilityLabel="@ Track"
-            style={[s.row, { gap: 3, minHeight: 44 }]}
+            accessibilityRole="button"
+            accessibilityLabel="Mention a track"
+            style={({ pressed }) => [
+              s.row,
+              { gap: 3, minHeight: 44 },
+              pressed && { opacity: 0.7 },
+            ]}
             hitSlop={5}
             onPress={() => open("Track")}
           >
@@ -124,7 +140,12 @@ export function ProducerTools({
         )}
         {data.skills.length > 0 && (
           <Pressable
-            style={{ minHeight: 44, justifyContent: "center" }}
+            accessibilityRole="button"
+            accessibilityLabel="Insert a skill"
+            style={({ pressed }) => [
+              { minHeight: 44, justifyContent: "center" },
+              pressed && { opacity: 0.7 },
+            ]}
             hitSlop={5}
             onPress={() => open("Skill")}
           >
@@ -188,9 +209,9 @@ export function ProducerTools({
                   ))}
                 </View>
               ))
-            : (sheet === "Track" ? data.tracks : data.skills).map((v) => (
+            : (sheet === "Track" ? data.tracks : data.skills).map((v, i) => (
                 <Row
-                  key={v}
+                  key={i + ":" + v}
                   label={v.replace(/ \(track ID \d+\)/, "")}
                   on={() => {
                     insert(v);

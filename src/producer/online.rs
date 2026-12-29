@@ -1,7 +1,10 @@
 //! Free recordings from the web, by search. The model sends words and gets back
 //! opaque IDs. Vibe alone knows the address behind an ID, asks only the hosts
 //! below, and keeps who made each recording and under which license.
-use super::sample_sources::{CLIENT, decode, read};
+use super::{
+    lock,
+    sample_sources::{CLIENT, decode, read},
+};
 use crate::files::{self, Sample};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -12,7 +15,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -78,7 +81,7 @@ fn folder() -> Option<PathBuf> {
     std::env::home_dir().map(|home| home.join(".vibe/samples"))
 }
 fn shelf<R>(work: impl FnOnce(&mut Shelf) -> R) -> R {
-    let mut slot = SHELF.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut slot = lock(&SHELF);
     let shelf = slot.get_or_insert_with(|| {
         let mut shelf: Shelf = folder()
             .and_then(|dir| fs::read(dir.join("online.json")).ok())

@@ -154,9 +154,7 @@ impl Exports {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn studio(ctx: &Context) -> Studio {
-        Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()))
-    }
+    use testkit::studio;
     fn wait(s: &mut Studio, ctx: &Context) {
         while s.exports.busy() {
             s.poll_export(ctx);

@@ -236,14 +236,7 @@ fn pitch_drag<'a>(pitch: &'a mut u8, key: &'a str) -> DragValue<'a> {
 }
 /// What a recording is called: by its first clip, or else by its number.
 fn sample_names(p: &Project) -> Vec<String> {
-    let mut names = vec![String::new(); p.samples.len()];
-    for c in p.tracks.iter().flat_map(|t| &t.clips) {
-        if let Some(name) = c.sample.and_then(|j| names.get_mut(j))
-            && name.is_empty()
-        {
-            name.clone_from(&c.name);
-        }
-    }
+    let mut names = library::take_names(p);
     let zones = p.tracks.iter().filter_map(|t| t.sampler.as_ref());
     for z in zones.flat_map(|s| &s.zones) {
         if let Some(name) = names.get_mut(z.sample)

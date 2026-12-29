@@ -117,11 +117,7 @@ impl Chart {
                 );
             }
             let tick = |at: Pos2, align: Align, label: String, width: f32| {
-                let mut job =
-                    text::LayoutJob::simple_singleline(label, FontId::proportional(10.5), DIM);
-                job.wrap = text::TextWrapping::truncate_at_width(width.max(1.));
-                let g = p.layout_job(job);
-                p.galley(ink_origin(&g, at, align), g, DIM);
+                truncated_text(p, at, align, label, FontId::proportional(10.5), DIM, width);
             };
             for v in [low, (low + high) * 0.5, high] {
                 tick(
@@ -239,39 +235,65 @@ fn charts(source: &str) -> impl Iterator<Item = (std::ops::Range<usize>, Chart)>
 pub(super) fn phone_charts(source: &str) -> impl Iterator<Item = serde_json::Value> + '_ {
     charts(source).map(|(_,c)|serde_json::json!({"kind":"chart","style":match c.kind {Kind::Bars=>"bars",Kind::Line=>"line"},"title":c.title,"unit":c.unit,"labels":c.labels,"values":c.values,"before":c.before}))
 }
-/// What a reply shows as more than running text.
-enum Block {
+/// What a reply renders, in order.
+enum Segment {
+    Text(std::sync::Arc<text::LayoutJob>),
     Chart(Chart),
     Table(markdown::Table),
 }
 pub(super) fn reply(ui: &mut Ui, source: &str) -> Response {
-    let mut blocks: Vec<_> = Vec::new();
-    if source.contains("vibe-chart") {
-        blocks.extend(charts(source).map(|(r, c)| (r, Block::Chart(c))));
-    }
-    if source.contains('|') {
-        blocks.extend(markdown::tables(source).map(|(r, t)| (r, Block::Table(t))));
-    }
-    if blocks.is_empty() {
+    if !source.contains("vibe-chart") && !source.contains('|') {
         return ui.add(markdown::reply(source));
     }
-    blocks.sort_by_key(|(range, _)| range.start);
-    ui.vertical(|ui| {
+    let segments = markdown::cached(ui, Id::new("cue_reply_blocks"), source, || {
+        let mut blocks: Vec<_> = Vec::new();
+        if source.contains("vibe-chart") {
+            blocks.extend(charts(source).map(|(r, c)| (r, Segment::Chart(c))));
+        }
+        if source.contains('|') {
+            blocks.extend(markdown::tables(source).map(|(r, t)| (r, Segment::Table(t))));
+        }
+        if blocks.is_empty() {
+            return vec![Segment::Text(std::sync::Arc::new(markdown::prepare(
+                ui, source,
+            )))];
+        }
+        blocks.sort_by_key(|(range, _)| range.start);
+        let mut segments = Vec::new();
         let mut start = 0;
         for (range, block) in blocks {
             let text = source[start..range.start].trim();
             if !text.is_empty() {
-                ui.add(markdown::reply(text));
+                segments.push(Segment::Text(std::sync::Arc::new(markdown::prepare(
+                    ui, text,
+                ))));
             }
-            match block {
-                Block::Chart(c) => c.show(ui),
-                Block::Table(t) => t.show(ui),
-            }
+            segments.push(match block {
+                Segment::Table(t) => Segment::Table(t.prepare(ui)),
+                other => other,
+            });
             start = range.end;
         }
         let tail = source[start..].trim();
         if !tail.is_empty() {
-            ui.add(markdown::reply(tail));
+            segments.push(Segment::Text(std::sync::Arc::new(markdown::prepare(
+                ui, tail,
+            ))));
+        }
+        segments
+    });
+    if let [Segment::Text(job)] = segments.as_slice() {
+        return ui.add(Label::new(job.clone()).wrap().selectable(true));
+    }
+    ui.vertical(|ui| {
+        for segment in segments.iter() {
+            match segment {
+                Segment::Text(job) => {
+                    ui.add(Label::new(job.clone()).wrap().selectable(true));
+                }
+                Segment::Chart(c) => c.show(ui),
+                Segment::Table(t) => t.show(ui),
+            }
         }
     })
     .response
@@ -283,4 +305,29 @@ fn chart_requires_a_label_and_finite_value_per_point() {
     assert!(Chart::parse(sample).is_some());
     assert!(Chart::parse(&sample.replace("-18,-12", "1e99,0")).is_none());
     assert!(Chart::parse(&sample.replace("-18,-12", "0")).is_none());
+}
+
+#[test]
+fn cached_replies_render_charts_tables_and_updates_across_scales() {
+    use crate::studio::testkit::Drawn;
+    let ctx = Context::default();
+    crate::skin::theme(&ctx);
+    let rich = "Check `-3 dB`:\n\n| Part | Level |\n|---|---|\n| Bass | -6 dB |\n\n```vibe-chart\n{\"title\":\"Peaks\",\"kind\":\"bars\",\"labels\":[\"Kick\",\"Bass\"],\"values\":[-9,-12]}\n```";
+    for (scale, text, expect) in [
+        (1., rich, "Peaks"),
+        (1., rich, "Bass"),
+        (2., rich, "Peaks"),
+        (2., "Updated streaming text", "Updated streaming text"),
+    ] {
+        ctx.set_pixels_per_point(scale);
+        let out = ctx.run(
+            crate::studio::testkit::window(vec2(320., 600.), scale, vec![]),
+            |ctx| {
+                CentralPanel::default().show(ctx, |ui| {
+                    reply(ui, text);
+                });
+            },
+        );
+        assert!(out.shows(expect), "missing {expect} at scale {scale}");
+    }
 }

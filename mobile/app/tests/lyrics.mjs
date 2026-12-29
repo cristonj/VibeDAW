@@ -2,12 +2,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
+  formatLyrics,
   cue,
   parse,
   rewrite,
   split,
   retime,
-  groups, holdWord, tapWord } from "../src/lyrics/model.ts";
+  groups,
+  holdWord,
+  tapWord,
+} from "../src/lyrics/model.ts";
 test("plain paste and LRC use absolute seconds", () => {
   const lines = parse("[Verse]\nhello there\nagain", 4, 3);
   assert.deepEqual(
@@ -20,6 +24,32 @@ test("plain paste and LRC use absolute seconds", () => {
     [3, 62.45],
   );
 });
+test("zero-time LRC and SRT timestamps take precedence over the playhead", () => {
+  assert.deepEqual(
+    parse("[00:00.00]First\nuntimed", 10, 3).map((l) => l.text),
+    ["First"],
+  );
+  const srt =
+    "1\n00:00:00,000 --> 00:00:02,003\nOne\nTwo\n\n2\n01:20:00,099 --> 01:20:03,004\nThree";
+  const lines = parse("\ufeff" + srt.replaceAll("\n", "\r\n"), 10, 3);
+  assert.equal(lines[0].words.at(-1).end, 2.003);
+  assert.equal(lines[1].start, 4800.099);
+  assert.equal(formatLyrics(lines, "SRT"), srt);
+  assert.equal(formatLyrics(lines, "text"), "One\nTwo\nThree");
+  const timed =
+    "[00:00.009]<00:00.009>Fun<00:00.127>ny <00:00.550>day<00:01.234>";
+  const duet = parse(timed + "\n[00:00.850]Other voice", 10, 3);
+  assert.equal(duet[0].end, 1.234);
+  assert.equal(formatLyrics([duet[0]], "LRC"), timed);
+  const copy = formatLyrics(lines, "LRC");
+  assert.equal(parse(copy, 10, 3)[1].start, 4800.099);
+  assert.throws(
+    () => parse(srt + "\n\n3\n00:04 --> 00:03\nBad", 0, 1),
+    /subtitle 3/,
+  );
+  assert.throws(() => parse("1\n00:01 --> 00:02\n", 0, 3), /subtitle 1/);
+});
+
 test("matching syllables retain pronunciation and stress through edits and moves", () => {
   const [line] = parse("needle turns", 3, 4);
   line.words.splice(
@@ -87,12 +117,14 @@ test("holding a word keeps its timing and moves only what it covers", () => {
 
 test("the phone and the desktop read the same timed lyrics", () => {
   const file = new URL("./lrc.json", import.meta.url);
-  for (const { name, lrc, lines } of JSON.parse(readFileSync(file, "utf8")).cases) {
+  for (const { name, lrc, lines } of JSON.parse(readFileSync(file, "utf8"))
+    .cases) {
     const read = parse(lrc, 0, 2);
     assert.equal(read.length, lines.length, name);
     read.forEach((line, i) => {
       const want = lines[i];
-      const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, `${name}: ${a} is not ${b}`);
+      const near = (a, b) =>
+        assert.ok(Math.abs(a - b) < 1e-6, `${name}: ${a} is not ${b}`);
       near(line.start, want.start);
       assert.equal(line.text, want.text, name);
       if (!want.words.length) return;

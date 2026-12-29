@@ -1,7 +1,7 @@
 //! Everywhere Vibe can take someone, and every control it can point at. Producer,
 //! highlights, tours and Find any action all read this one list.
 use super::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::sync::LazyLock;
 
 macro_rules! places {
@@ -36,7 +36,7 @@ places! {
     ExportMenu "export_menu" "Export menu" "the Export menu" "midi stems wav";
     ClipMenu "clip_menu" "Clip menu" "the Clip menu" "clip name start length";
     ToolsMenu "tools_menu" "Tools menu" "the Tools menu" "quantize humanize strum arpeggio transpose";
-    Speakers "speakers" "Speakers and metering" "the volume menu" "master volume loudness";
+    Speakers "speakers" "Speakers and metering" "the volume menu" "master volume loudness mono stereo monitor";
     SongKey "song_key" "Song key" "the song's key" "scale minor major";
     TimeSignature "time_signature" "Time signature" "the time signature" "meter 4/4 3/4";
     Effects "effects" "Effects" "the track's effects" "eq compressor gate limiter reverb delay";
@@ -45,7 +45,7 @@ places! {
     Plugins "plugins" "VST 3 plug-ins" "the track's plug-ins" "vst inserts";
     Find "find" "Find and replace" "Find and replace" "search clip bar jump";
     History "history" "History" "the history" "versions checkpoints log undo";
-    Projects "projects" "Projects" "Projects" "songs open recent cloud share";
+    Projects "projects" "Projects" "Projects" "songs open recent cloud share playlists listen";
     Export "export" "Export audio" "Export" "render bounce mp3 wav flac";
     SheetMusic "sheet_music" "Sheet music" "the sheet music" "score notation tab chords print";
     Teleprompter "teleprompter" "Teleprompter" "the teleprompter" "prompter lyrics karaoke";
@@ -749,17 +749,25 @@ pub fn practice(edits: &[Value], p: &Project) -> Result<Project> {
             .all(|e| e.get("source").is_none() && e["op"] != "sample"),
         "A step's edits can’t bring in recordings"
     );
-    let raw = json!({"message":"","edits":edits}).to_string();
     let cancel = || false;
     let quiet = |_: &'static str| {};
     let mut sampler = sampling::Sampler::new(&cancel, &quiet);
-    let done = Proposal::parse_scoped(&raw, p, false, &Scope::default(), &mut sampler)?;
+    let done = Proposal::apply_edits(
+        String::new(),
+        edits.to_vec(),
+        vec![],
+        p,
+        false,
+        &Scope::default(),
+        &mut sampler,
+    )?;
     Ok(done.project)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn show(v: Value) -> Result<Move> {
         serde_json::from_value::<Show>(v)

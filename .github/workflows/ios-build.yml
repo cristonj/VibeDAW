@@ -70,7 +70,7 @@ jobs:
           cache: npm
           cache-dependency-path: mobile/app/package-lock.json
       - run: npm ci
-      - run: npx --no-install tsc --noEmit
+      - run: npm run verify
       - uses: expo/expo-github-action@v8
         with:
           eas-version: 24.10.0

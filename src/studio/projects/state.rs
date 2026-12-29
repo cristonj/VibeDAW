@@ -40,6 +40,7 @@ impl Projects {
     }
     pub(in crate::studio) fn new(capture: bool) -> Self {
         let mut state = Self {
+            listening: listen::Listening::new(capture),
             recent: if capture {
                 Recent::default()
             } else {

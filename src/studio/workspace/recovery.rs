@@ -801,7 +801,7 @@ impl Studio {
 mod tests {
     use super::*;
     fn studio() -> Studio {
-        Studio::new(&eframe::CreationContext::_new_kittest(Context::default()))
+        testkit::studio(&Context::default())
     }
     fn disk(tmp: &tempfile::TempDir) -> Result<Disk> {
         Disk::open(tmp.path().join("workspace"), tmp.path().join("music"))

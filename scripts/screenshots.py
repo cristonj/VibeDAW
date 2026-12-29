@@ -28,10 +28,12 @@ VIEWS = (
     ("accepted", "accepted", False, "accepted", (0, 556, 1288, 1039)),
     ("roll", "roll", False, "piano", (1, 558, 1356, 1041)),
     ("lyric", "song", True, "lyrics", (1, 500, 890, 812)),
+    ("lyric-files", "lyric-files", True, "lyric-files", (20, 140, 583, 513)),
     ("drums", "drums", True, "drums", (1, 500, 890, 812)),
     ("prompter", "prompter", False, "prompter", (360, 252, 1440, 792)),
     ("score", "song", False, "score", None),
     ("history", "song", True, "history", (219, 47, 1031, 803)),
+    ("listen", "listen", True, "playlists", (301, 180, 949, 670)),
     ("connect", "connect", True, "projects", (331, 176, 919, 674)),
     ("cloud", "cloud", True, "cloud", (331, 213, 919, 637)),
 )

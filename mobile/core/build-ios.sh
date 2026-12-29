@@ -14,7 +14,7 @@ export IPHONEOS_DEPLOYMENT_TARGET=16.0
 export CC_aarch64_apple_ios="$(xcrun --find clang)"
 export AR_aarch64_apple_ios="$(xcrun --find ar)"
 export CFLAGS_aarch64_apple_ios="--target=arm64-apple-ios16.0 -isysroot $SDKROOT"
-cargo build --release --target aarch64-apple-ios --target-dir target
+cargo build --release --locked --target aarch64-apple-ios --target-dir target
 out=../app/modules/vibe-connect/ios/lib
 mkdir -p "$out"
 cp target/aarch64-apple-ios/release/libvibe_connect_core.a include/vibe_connect.h "$out/"

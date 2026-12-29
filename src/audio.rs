@@ -47,7 +47,7 @@ mod live;
 mod mac_timing;
 mod offline;
 pub use click::CountIn;
-pub(crate) use delivery::{Format, Mix as MixOptions, ffmpeg};
+pub(crate) use delivery::{Format, Mix as MixOptions, ffmpeg, match_loudness};
 mod performance;
 mod rack;
 mod recording;
@@ -57,9 +57,9 @@ mod strip;
 mod timbre;
 #[cfg(target_os = "macos")]
 use mac_timing::wait as audio_wait;
-#[allow(unused_imports)]
 #[cfg(test)]
 pub use offline::export;
+pub(crate) use offline::render_mix;
 #[cfg(test)]
 use offline::wav;
 pub use offline::{EXPORT_RATE, Stems, preview, preview_seconds, render_range, render_track};
@@ -74,6 +74,10 @@ use live::{Control, Mix};
 pub use scope::Listener;
 
 type Frame = [f32; 2];
+pub(crate) fn listening_seconds(p: &Project) -> f64 {
+    p.clock().seconds(p.beats().into()) + live::tail(p, EXPORT_RATE) as f64 / EXPORT_RATE as f64
+}
+
 pub fn db(value: f32) -> f32 {
     if value <= -60. {
         0.
@@ -592,6 +596,10 @@ impl PlaybackStart {
     }
 }
 impl Player {
+    /// Different play requests replace each other on the same output device.
+    pub(crate) fn transport_generation(&self) -> u32 {
+        self.meter.generation.load(Relaxed)
+    }
     pub(crate) fn next_playback(&self) -> PlaybackStart {
         PlaybackStart {
             meter: self.meter.clone(),
@@ -778,12 +786,15 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
     out: &devices::Opened,
     rx: rtrb::Consumer<Block>,
     meter: Arc<Meter>,
-) -> Result<cpal::Stream> {
+) -> Result<cpal::Stream>
+where
+    f32: FromSample<T>,
+{
     let (cfg, first) = (&out.config, out.pair);
     let channels = cfg.channels as usize;
     let fail = meter.clone();
     let rate = cfg.sample_rate.0;
-    let mut mute = Mute::new(rate);
+    let mut monitor = Monitor::new(rate);
     let mut fill = timed_device_writer(channels, rate, rx, meter);
     Ok(out.device.build_output_stream(
         cfg,
@@ -796,13 +807,14 @@ fn stream<T: SizedSample + FromSample<f32> + 'static>(
                     frame.swap(1, first + 1);
                 }
             }
-            mute.apply(buf, channels, muted());
+            monitor.apply(buf, channels, first, muted(), is_mono());
         },
         move |_| fail.failed.store(true, Relaxed),
         None,
     )?)
 }
 static MUTED: AtomicBool = AtomicBool::new(false);
+static MONO: AtomicBool = AtomicBool::new(false);
 /// Silences the speakers and nothing else. The song still plays, its meters
 /// move, and keys and pads that sound on their own are silent too.
 pub fn mute(on: bool) {
@@ -812,37 +824,74 @@ pub fn mute(on: bool) {
 pub fn muted() -> bool {
     MUTED.load(Relaxed)
 }
-/// The speaker switch, last before the device. It fades over 5 ms, so it never
-/// clicks, and leaves every sample alone while the sound is on.
-struct Mute {
+/// Folds the speakers to mono without touching the song, meters or exports.
+pub fn mono(on: bool) {
+    MONO.store(on && !cfg!(test), Relaxed);
+}
+pub fn is_mono() -> bool {
+    MONO.load(Relaxed)
+}
+/// The speaker stage, last before the device. Both mute and mono fade over
+/// 5 ms so neither clicks, and stereo unmuted playback leaves every sample alone.
+pub(crate) struct Monitor {
     open: f32,
+    mono: f32,
     step: f32,
 }
-impl Mute {
-    fn new(rate: u32) -> Self {
+impl Monitor {
+    pub(crate) fn new(rate: u32) -> Self {
         Self {
             open: if muted() { 0. } else { 1. },
-            step: 1. / (rate as f32 * 0.005),
+            mono: if is_mono() { 1. } else { 0. },
+            step: 1. / (rate as f32 * 0.005).max(1.),
         }
     }
-    fn apply<T: SizedSample + FromSample<f32>>(
+    pub(crate) fn apply<T: SizedSample + FromSample<f32>>(
         &mut self,
         buf: &mut [T],
         channels: usize,
+        first: usize,
         muted: bool,
-    ) {
-        let step = if muted { -self.step } else { self.step };
+        mono: bool,
+    ) where
+        f32: FromSample<T>,
+    {
+        if channels == 0 {
+            return;
+        }
+        let open_step = if muted { -self.step } else { self.step };
+        let mono_step = if mono { self.step } else { -self.step };
+        let stereo = channels >= 2 && first + 1 < channels;
         for frame in buf.chunks_mut(channels) {
-            if self.open == 1. && !muted {
+            if self.open == 1. && !muted && (!stereo || (self.mono == 0. && !mono)) {
                 return;
             }
-            self.open = (self.open + step).clamp(0., 1.);
-            for s in frame {
-                *s = if self.open == 0. {
-                    T::EQUILIBRIUM
-                } else {
-                    s.mul_amp(cpal::Sample::to_sample(self.open))
-                };
+            self.open = (self.open + open_step).clamp(0., 1.);
+            if stereo {
+                self.mono = (self.mono + mono_step).clamp(0., 1.);
+            }
+            if self.open == 0. {
+                frame.fill(T::EQUILIBRIUM);
+                continue;
+            }
+            if stereo && self.mono > 0. {
+                let l = f32::from_sample_(frame[first]);
+                let r = f32::from_sample_(frame[first + 1]);
+                let mid = (l + r) * 0.5;
+                let blend = self.mono;
+                frame[first] = T::from_sample((l + (mid - l) * blend) * self.open);
+                frame[first + 1] = T::from_sample((r + (mid - r) * blend) * self.open);
+                if self.open < 1. {
+                    for (i, s) in frame.iter_mut().enumerate() {
+                        if i != first && i != first + 1 {
+                            *s = s.mul_amp(cpal::Sample::to_sample(self.open));
+                        }
+                    }
+                }
+            } else if self.open < 1. {
+                for s in frame {
+                    *s = s.mul_amp(cpal::Sample::to_sample(self.open));
+                }
             }
         }
     }
@@ -850,19 +899,67 @@ impl Mute {
 #[test]
 fn the_speaker_switch_fades_and_never_touches_a_sample_while_on() {
     let song: Vec<i16> = (0..2000).map(|i| 9000 + i).collect();
-    let mut mute = Mute {
+    let mut monitor = Monitor {
         open: 1.,
+        mono: 0.,
         step: 1. / 240.,
     };
     let mut heard = song.clone();
-    mute.apply(&mut heard, 2, false);
+    monitor.apply(&mut heard, 2, 0, false, false);
     assert_eq!(heard, song);
-    mute.apply(&mut heard, 2, true);
+    monitor.apply(&mut heard, 2, 0, true, false);
     assert!(heard[0] > 8900 && heard[480..].iter().all(|&s| s == 0));
     assert!(heard.windows(3).all(|w| (w[0] - w[2]).abs() < 60));
     let mut back = song.clone();
-    mute.apply(&mut back, 2, false);
+    monitor.apply(&mut back, 2, 0, false, false);
     assert!(back[0] < 100 && back[482..] == song[482..]);
+}
+#[test]
+fn mono_monitor_fades_sums_stereo_pairs_and_keeps_bypass_bit_exact() {
+    let mut monitor = Monitor {
+        open: 1.,
+        mono: 0.,
+        step: 1. / 240.,
+    };
+    // Opposite-phase stereo collapses smoothly to silence in mono, then returns bit-exact.
+    let stereo: Vec<f32> = (0..600).flat_map(|_| [0.8_f32, -0.8]).collect();
+    let mut bypass = stereo.clone();
+    monitor.apply(&mut bypass, 2, 0, false, false);
+    assert_eq!(bypass, stereo);
+
+    let mut folded = stereo.clone();
+    monitor.apply(&mut folded, 2, 0, false, true);
+    assert!(folded[0] > 0.79 && folded[1] < -0.79);
+    assert!(folded[480..].iter().all(|&s| s.abs() < 1e-6));
+    assert!(
+        folded
+            .as_chunks::<2>()
+            .0
+            .windows(2)
+            .all(|w| { (w[0][0] - w[1][0]).abs() < 0.01 && (w[0][1] - w[1][1]).abs() < 0.01 })
+    );
+
+    // Hard-panned stereo on a non-zero output pair sums to (L + R) / 2 on that pair only.
+    let mut multi = [0_f32; 6 * 4];
+    for frame in multi.as_chunks_mut::<6>().0 {
+        frame[2] = 0.6;
+        frame[3] = 0.2;
+    }
+    monitor.apply(&mut multi, 6, 2, false, true);
+    for frame in multi.as_chunks::<6>().0 {
+        assert_eq!(frame[0], 0.);
+        assert_eq!(frame[1], 0.);
+        assert!((frame[2] - 0.4).abs() < 1e-6);
+        assert!((frame[3] - 0.4).abs() < 1e-6);
+        assert_eq!(frame[4], 0.);
+        assert_eq!(frame[5], 0.);
+    }
+
+    // Returning to stereo fades back smoothly and then leaves trailing samples untouched.
+    let mut restored = stereo.clone();
+    monitor.apply(&mut restored, 2, 0, false, false);
+    assert!(restored[0].abs() < 0.01);
+    assert_eq!(restored[482..], stereo[482..]);
 }
 #[cfg(test)]
 fn device_writer<T: SizedSample + FromSample<f32>>(

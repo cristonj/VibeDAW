@@ -51,6 +51,7 @@ pub struct Studio {
     pub(super) pending: Option<Action>,
     pub(super) closing: bool,
     pub(super) player: Option<audio::Player>,
+    pub(super) media: Option<media::Session>,
     pub(crate) playing: bool,
     pub beat: f32,
     /// Where playback started. Stop goes back there.
@@ -192,6 +193,7 @@ impl Studio {
             pending: None,
             closing: false,
             player: None,
+            media: None,
             playing: false,
             beat: 0.,
             play_origin: 0.,
@@ -433,7 +435,7 @@ impl Studio {
                         s.toggle_sidebar();
                     }
                 }
-                Ok("projects") => {
+                Ok(view @ ("projects" | "listen")) => {
                     s.projects.open = true;
                     for name in [
                         "Slow bloom",
@@ -446,6 +448,9 @@ impl Studio {
                             .join("Vibe Projects")
                             .join(format!("{name}.vibe"));
                         s.projects.recent.remember(&path);
+                    }
+                    if view == "listen" {
+                        s.projects.example_playlist();
                     }
                 }
                 Ok("connect") => s.projects.open_cloud().expect("offline capture"),
@@ -598,6 +603,10 @@ impl Studio {
             s.show_producer = false;
         }
         s.floating = Floating::new(&s.producer);
+        if s.capture.is_some() && std::env::var("VIBE_VIEW").as_deref() == Ok("lyric-files") {
+            s.dock = Dock::Cues;
+            s.floating.lyrics.open = true;
+        }
         if s.capture.is_none() && !cfg!(test) {
             s.apply_devices();
         }

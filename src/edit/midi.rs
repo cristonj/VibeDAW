@@ -55,10 +55,6 @@ pub fn quantize(
         Ok(())
     })
 }
-/// Move offbeats toward the swung grid.
-pub fn swing(p: &mut Project, ids: &[ClipId], grid: f32, amount: f32) -> Result<String> {
-    quantize(p, ids, grid, 1., false, amount)
-}
 /// Use repeatable timing and velocity jitter.
 pub fn humanize(
     p: &mut Project,

@@ -718,9 +718,6 @@ mod tests {
             );
             chat.queue.push("one more".into());
         }
-    }
-    #[test]
-    fn a_chat_file_has_a_size_limit() {
         assert!(parse(std::io::repeat(b' ')).is_err());
     }
 }

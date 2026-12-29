@@ -1,7 +1,10 @@
 //! Cut stretches of true digital silence out of printed audio (bounce, freeze,
 //! stems and Producer prints) while keeping playback sample-identical.
 use super::*;
-use crate::files::{self, Sample};
+use crate::{
+    files::{self, Sample},
+    stems::Stems,
+};
 
 /// Half an LSB of signed 24-bit PCM. Any frame strictly below this on both
 /// channels quantizes to exact integer zero when stored at 24-bit.
@@ -255,6 +258,65 @@ pub(crate) fn store_clips(
     Ok(clips)
 }
 
+/// Puts each stem of a clip on a track of its own, made by `track`, and mutes the
+/// clip. The stems keep its trim, repeats, fades, timing, gain and colour, but not
+/// its takes, link or group.
+pub(crate) fn store_stems(
+    p: &mut Project,
+    (i, j): ClipId,
+    stems: Stems,
+    cancel: &dyn Fn() -> bool,
+    track: impl Fn(&str) -> Track,
+) -> Result<()> {
+    let c = clip(p, (i, j))?.clone();
+    let source = &p.samples[c.sample.context("Choose recorded audio")?];
+    let rate = source.rate;
+    let seconds = source.frames.len() as f64 / f64::from(rate);
+    // Silence can only be cut from a clip that plays its recording as it is, to the
+    // end. The margin covers the rounding of beats.
+    let whole = c.offset == 0.
+        && !c.reverse
+        && !c.repeat
+        && c.semitones == 0.
+        && c.loop_region.is_none()
+        && c.time.is_default()
+        && c.fade_in == 0.
+        && c.fade_out == 0.
+        && p.clock().span(c.start.into(), c.end().into()) + 0.005 >= seconds;
+    for (name, frames) in [
+        ("Drums", stems.drums),
+        ("Bass", stems.bass),
+        ("Vocals", stems.vocals),
+        ("Other", stems.other),
+    ] {
+        ensure!(!cancel(), "Cancelled");
+        let mut t = track(name);
+        if whole {
+            let mut clips = store_clips(p, name, c.start, rate, frames)?;
+            for out in &mut clips {
+                out.gain_db = c.gain_db;
+                out.tint = c.tint;
+            }
+            t.clips = clips.into();
+        } else {
+            let mut out = c.clone();
+            out.id = ObjectId::new();
+            out.name = name.into();
+            // The clip may be muted from an earlier split.
+            out.muted = false;
+            out.link = None;
+            out.group = None;
+            out.takes = Default::default();
+            out.sample = Some(files::push_or_reuse(p, Sample::from_frames(frames, rate)?));
+            t.clips.push(out);
+        }
+        p.tracks.push(t);
+    }
+    p.tracks[i].clips[j].muted = true;
+    // Stops at the track limit, before the next clip is separated.
+    p.validate()
+}
+
 /// Stores a frozen track print, cutting >1-bar digital silence into exact-frame
 /// spans while keeping one logical `Frozen` state on the track.
 pub(crate) fn store_frozen(p: &mut Project, i: usize, frames: Vec<[f32; 2]>) -> Result<()> {
@@ -382,6 +444,74 @@ mod tests {
             .flat_map(|(a, b)| [(a[0] - b[0]).abs(), (a[1] - b[1]).abs()])
             .fold(0_f32, f32::max);
         assert_eq!(max_diff_f, 0., "freeze null test failed");
+        Ok(())
+    }
+
+    #[test]
+    fn stems_together_play_what_their_clip_played() -> Result<()> {
+        // Three and a half seconds, with more than a bar of silence in the middle.
+        let tone = sine_burst(24_000, 330., 0.2);
+        let mut mix = vec![[0.; 2]; 168_000];
+        mix[..24_000].copy_from_slice(&tone);
+        mix[144_000..].copy_from_slice(&tone);
+        let part = |x: f32| mix.iter().map(|f| f.map(|v| v * x)).collect::<Vec<_>>();
+        let stems = || Stems {
+            drums: part(0.5),
+            bass: part(0.25),
+            vocals: part(0.125),
+            other: part(0.125),
+        };
+        let track = |name: &str| Track::new(name, Sound::Audio);
+        type Case = (&'static str, usize, fn(&mut Clip));
+        let cases: [Case; 3] = [
+            ("whole", 2, |_| {}),
+            ("trimmed", 1, |c| c.length = 6.5),
+            ("treated", 1, |c| {
+                (c.offset, c.length) = (0.1, 9.);
+                (c.fade_in, c.fade_out) = (0.5, 0.5);
+                (c.reverse, c.repeat) = (true, true);
+            }),
+        ];
+        for (case, clips, change) in cases {
+            let mut c = Clip::new("Mix", 2., 7.);
+            c.sample = Some(0);
+            c.gain_db = -3.;
+            c.tint = Some([1, 2, 3]);
+            (c.link, c.group) = (Some(HexId::new()), Some(HexId::new()));
+            change(&mut c);
+            let mut p = Project {
+                bpm: 120.,
+                ..Default::default()
+            };
+            p.samples.push(Sample::from_frames(mix.clone(), 48_000)?);
+            p.tracks = vec![track("Mix")];
+            p.tracks[0].clips.push(c.clone());
+            let render = |p: &Project| audio::render_range(p, 0., 13., None, false, &|| false);
+            let before = render(&p)?;
+            assert!(store_stems(&mut p, (0, 0), stems(), &|| true, track).is_err());
+            assert!(p.tracks.len() == 1 && !p.tracks[0].clips[0].muted);
+
+            store_stems(&mut p, (0, 0), stems(), &|| false, track)?;
+            assert!(p.tracks[0].clips[0].muted);
+            let names: Vec<_> = p.tracks[1..].iter().map(|t| t.name.as_str()).collect();
+            assert_eq!(names, ["Drums", "Bass", "Vocals", "Other"]);
+            for t in &p.tracks[1..] {
+                assert_eq!(t.clips.len(), clips, "{case}");
+                for out in t.clips.iter() {
+                    assert_ne!(out.id.0, c.id.0);
+                    assert!(out.link.is_none() && out.group.is_none());
+                    assert_eq!((out.gain_db, out.tint), (c.gain_db, c.tint));
+                }
+            }
+            let after = render(&p)?;
+            let worst = before
+                .as_flattened()
+                .iter()
+                .zip(after.as_flattened())
+                .fold(0_f32, |m, (a, b)| m.max((a - b).abs()));
+            let loud = before.as_flattened().iter().any(|v| v.abs() > 0.02);
+            assert!(loud && worst < 1e-5, "{case}: {worst}");
+        }
         Ok(())
     }
 

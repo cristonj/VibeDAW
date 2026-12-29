@@ -75,7 +75,7 @@ pub(super) fn hello(wait: Duration) -> Result<Rpc> {
 }
 // Claude Code includes secondary versions (overflow rows) and exact IDs in its SDK handshake.
 fn discover() -> Result<Connected> {
-    let mut rpc = hello(Duration::from_secs(10))?;
+    let mut rpc = hello(Duration::from_secs(25))?;
     loop {
         let msg = rpc.receive()?;
         if msg["type"] == "control_response" && msg["response"]["request_id"] == "vibe-models" {
@@ -107,11 +107,7 @@ fn catalog(rows: &Value) -> Result<Connected> {
             .into_iter()
             .flatten()
         {
-            if id.is_empty()
-                || id.starts_with('-')
-                || id.len() > 256
-                || id.contains(char::is_control)
-                || out.models.iter().any(|(v, _)| v == id)
+            if !valid_model_id(id) || id.starts_with('-') || out.models.iter().any(|(v, _)| v == id)
             {
                 continue;
             }

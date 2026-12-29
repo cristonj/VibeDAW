@@ -1,12 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, View } from "react-native";
-import {
-  setAudioModeAsync,
-  useAudioPlayer,
-  useAudioPlayerStatus,
-} from "expo-audio";
+import { ActivityIndicator, Pressable, View } from "react-native";
+import { createAudioPlayer } from "expo-audio";
+import { audioMode, audioSource } from "./audio";
 import Svg, { Polyline, Rect } from "react-native-svg";
 import { call, demo } from "./connect";
+import { clock } from "./motion";
 import { Lane, Roll } from "./Arrange";
 import { Txt, explain, s } from "./ui";
 import { c, tabular } from "./theme";
@@ -29,8 +27,6 @@ const card = {
   borderRadius: 10,
   overflow: "hidden",
 } as const;
-const seconds = (n: number) =>
-  Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
 
 function Chart({ part: p }: { part: Kind<"chart"> }) {
   const values = p.values,
@@ -42,6 +38,11 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
   const points = (data: number[]) =>
     data.map((v, i) => [step * (i + 0.5), y(v)].join(",")).join(" ");
   const [selected, select] = useState(0);
+  const width = useRef(300);
+  const pick = (i: number) =>
+    select(Math.max(0, Math.min(values.length - 1, i)));
+  const at = (x: number) =>
+    pick(Math.floor((x / Math.max(1, width.current)) * values.length));
   return (
     <View style={card}>
       <View style={s.row}>
@@ -55,21 +56,31 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
         </Txt>
       </View>
       <View
-        onStartShouldSetResponder={() => true}
-        onResponderGrant={(e) =>
-          select(
-            Math.max(
-              0,
-              Math.min(
-                values.length - 1,
-                Math.floor(e.nativeEvent.locationX / step),
-              ),
-            ),
-          )
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={p.title}
+        accessibilityValue={{
+          text: [p.labels[selected], values[selected], p.unit].join(" "),
+        }}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={(e) =>
+          pick(selected + (e.nativeEvent.actionName === "increment" ? 1 : -1))
         }
+        onLayout={(e) => {
+          width.current = e.nativeEvent.layout.width;
+        }}
+        onStartShouldSetResponder={() => true}
+        onResponderGrant={(e) => at(e.nativeEvent.locationX)}
+        onResponderMove={(e) => at(e.nativeEvent.locationX)}
         style={{ width: 300, maxWidth: "100%", alignSelf: "center" }}
       >
-        <Svg width="100%" height={80} viewBox="0 0 300 80">
+        <Svg
+          pointerEvents="none"
+          width="100%"
+          height={80}
+          viewBox="0 0 300 80"
+          preserveAspectRatio="none"
+        >
           <Rect y={y(0)} width={300} height={1} fill="#535b73" />
           {p.before && (
             <Polyline
@@ -101,7 +112,7 @@ function Chart({ part: p }: { part: Kind<"chart"> }) {
           )}
         </Svg>
         {values.length <= 6 && (
-          <View style={{ flexDirection: "row" }}>
+          <View pointerEvents="none" style={{ flexDirection: "row" }}>
             {p.labels.map((label, i) => (
               <Txt
                 key={i}
@@ -198,8 +209,10 @@ function Audition({
   part: p,
   context,
 }: Props & { part: Kind<"edit" | "audio"> }) {
-  const player = useAudioPlayer(null, { updateInterval: 100 }),
-    status = useAudioPlayerStatus(player);
+  // A long thread can have many clips. Open a native player only on Play.
+  const audio = useRef<ReturnType<typeof createAudioPlayer> | null>(null);
+  const subscription = useRef<{ remove: () => void } | null>(null);
+  const [status, update] = useState({ playing: false, currentTime: 0 });
   const [loading, wait] = useState(false),
     [error, fail] = useState("");
   const alive = useRef(true);
@@ -207,13 +220,18 @@ function Audition({
     alive.current = true;
     return () => {
       alive.current = false;
+      subscription.current?.remove();
+      audio.current?.remove();
+      audio.current = null;
     };
   }, []);
   const end = Math.min(p.to, p.from + 60);
   async function play() {
     if (loading) return;
-    player.pause();
-    if (status.playing) return;
+    if (audio.current?.playing) {
+      audio.current.pause();
+      return;
+    }
     wait(true);
     fail("");
     try {
@@ -237,16 +255,17 @@ function Audition({
         return snippet(latest.song.revision);
       });
       if (!alive.current) return;
-      await setAudioModeAsync({ playsInSilentMode: true });
+      await audioMode();
       if (!alive.current) return;
-      player.replace(
-        Platform.OS !== "web" &&
-          typeof r.path === "string" &&
-          r.path.startsWith("/")
-          ? "file://" + r.path
-          : r.path,
-      );
-      player.play();
+      if (!audio.current) {
+        audio.current = createAudioPlayer(null, { updateInterval: 100 });
+        subscription.current = audio.current.addListener(
+          "playbackStatusUpdate",
+          update,
+        );
+      }
+      audio.current.replace(audioSource(r.path));
+      audio.current.play();
     } catch (e) {
       if (alive.current) fail(explain(e));
     } finally {
@@ -255,14 +274,14 @@ function Audition({
   }
   useEffect(() => {
     if (demo && status.playing && status.currentTime >= end - p.from)
-      player.pause();
-  }, [status.currentTime, status.playing, end, p.from, player]);
+      audio.current?.pause();
+  }, [status.currentTime, status.playing, end, p.from]);
   const length = Math.max(context.duration, p.to, 0.01);
   return (
     <View style={card}>
       <View style={s.row}>
         <Txt role="caption" style={[s.fill, tabular]}>
-          {seconds(p.from)} – {seconds(end)}
+          {clock(p.from)} – {clock(end)}
         </Txt>
         <Pressable
           disabled={loading}

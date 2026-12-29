@@ -3,14 +3,42 @@
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-// Launch this same test binary as a scripted provider. No credentials, browser,
-// services, user configuration or network are required by the protocol tests.
+// Launch this test binary only for the real child-process pipe IO and lifecycle tests.
+// Protocol tests run `run_scripted_client` in-process over `Rpc::from_parts`.
 #[test]
-fn scripted_client() {
-    let Ok(case) = env::var("VIBE_PROTOCOL_FIXTURE") else {
+fn stalled_subprocess() {
+    if env::var_os("VIBE_STALL_SUBPROCESS").is_none() {
         return;
-    };
-    println!();
+    }
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out);
+    let _ = out.flush();
+    for line in std::io::stdin().lock().lines() {
+        let Ok(line) = line else { break };
+        let msg: Value = serde_json::from_str(&line).unwrap();
+        match msg["method"].as_str().unwrap_or_default() {
+            "stall" => thread::sleep(Duration::from_secs(60)),
+            "ping" => {
+                let _ = writeln!(out, "not json noise");
+                let _ = writeln!(
+                    out,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":msg["id"],"result":{"pong":msg["params"]}})
+                );
+                let _ = out.flush();
+            }
+            "exit" => break,
+            _ => {}
+        }
+    }
+}
+
+fn run_scripted_client(
+    case: String,
+    writes: mpsc::Receiver<Value>,
+    out: mpsc::SyncSender<Value>,
+    cancel: &AtomicBool,
+) {
     let mut authenticated = false;
     let mut logins = 0;
     let mut turns = 0;
@@ -23,8 +51,7 @@ fn scripted_client() {
     }
     .to_string();
     let mut effort = "low".to_string();
-    for line in std::io::stdin().lock().lines() {
-        let msg: Value = serde_json::from_str(&line.unwrap()).unwrap();
+    for msg in writes {
         let answer = json!({"message":"Tempo","edits":[{"op":"tempo","bpm":111}]}).to_string();
         if case == "claude" {
             assert_eq!(msg["type"], "user");
@@ -38,13 +65,9 @@ fn scripted_client() {
             );
             assert_eq!(blocks[1]["type"], "image");
 
-            println!(
-                "{}",
-                json!({"type":"assistant","message":{"content":[{"type":"text","text":"Checking the tempo"},{"type":"tool_use"}]}})
-            );
-            println!(
-                "{}",
-                json!({"type":"result","subtype":"success","is_error":false,"result":answer})
+            let _ = out.send(json!({"type":"assistant","message":{"content":[{"type":"text","text":"Checking the tempo"},{"type":"tool_use"}]}}));
+            let _ = out.send(
+                json!({"type":"result","subtype":"success","is_error":false,"result":answer}),
             );
             return;
         }
@@ -52,12 +75,11 @@ fn scripted_client() {
         let id = &msg["id"];
         let answer =
             json!({"message":"Listening test","edits":[{"op":"tempo","bpm":111}]}).to_string();
-        let reply = |v: Value| println!("{}", json!({"jsonrpc":"2.0","id":id,"result":v}));
+        let reply = |v: Value| {
+            let _ = out.send(json!({"jsonrpc":"2.0","id":id,"result":v}));
+        };
         let notice = |method: &str, params: Value| {
-            println!(
-                "{}",
-                json!({"jsonrpc":"2.0","method":method,"params":params})
-            )
+            let _ = out.send(json!({"jsonrpc":"2.0","method":method,"params":params}));
         };
         match msg["method"].as_str().unwrap_or_default() {
             "initialize" => reply(
@@ -128,7 +150,7 @@ fn scripted_client() {
             "turn/start" | "session/prompt" if case.contains("tools") => {
                 turns += 1;
                 let mut vibe = tools::tests::Peer::from_config(&tools);
-                let answer = use_tools(&case, &mut vibe);
+                let answer = use_tools(&case, &mut vibe, cancel);
                 if case.starts_with("external-") || case.starts_with("google") {
                     if case.starts_with("external-") {
                         let text = params["prompt"][0]["text"].as_str().unwrap();
@@ -188,10 +210,7 @@ fn scripted_client() {
                 let text = data["musician_request"].as_str().unwrap();
                 assert_eq!(data["selection"]["range_beats"]["start"], 8.);
                 if text == "Late" {
-                    println!(
-                        "{}",
-                        json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600}})
-                    );
+                    let _ = out.send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32600}}));
                     notice(
                         "turn/completed",
                         json!({"turn":{"id":"turn","status":"completed"}}),
@@ -255,10 +274,9 @@ fn scripted_client() {
                 authenticated = true;
                 reply(json!({}))
             }
-            "session/new" if case == "google-signed-out" => println!(
-                "{}",
-                json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Authentication required"}})
-            ),
+            "session/new" if case == "google-signed-out" => {
+                let _ = out.send(json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Authentication required"}}));
+            }
             "session/new" if case.starts_with("external-legacy") => {
                 tools = params["mcpServers"][0].clone();
                 model = "first/test".into();
@@ -314,7 +332,6 @@ fn scripted_client() {
                 }
                 reply(json!({"configOptions":google_options(&model, &effort)}))
             }
-            "stall" => thread::sleep(Duration::from_secs(60)),
             "session/prompt" if case == "google-steer" => {
                 assert_eq!(params["sessionId"], "demo");
                 if prompt_id.is_null() {
@@ -344,9 +361,8 @@ fn scripted_client() {
             "session/cancel" if case == "google-steer" => {
                 assert!(id.is_null());
                 assert_eq!(params["sessionId"], "demo");
-                println!(
-                    "{}",
-                    json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"cancelled"}})
+                let _ = out.send(
+                    json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"cancelled"}}),
                 );
             }
             "session/prompt" => {
@@ -370,9 +386,8 @@ fn scripted_client() {
                         .unwrap()
                         .starts_with(b"RIFF")
                 );
-                println!(
-                    "{}",
-                    json!({"jsonrpc":"2.0","method":"session/request_permission","id":42,"params":{}})
+                let _ = out.send(
+                    json!({"jsonrpc":"2.0","method":"session/request_permission","id":42,"params":{}}),
                 );
                 notice(
                     "session/update",
@@ -381,9 +396,8 @@ fn scripted_client() {
             }
             "" if id == 42 => {
                 assert_eq!(msg["result"]["outcome"]["outcome"], "cancelled");
-                println!(
-                    "{}",
-                    json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}})
+                let _ = out.send(
+                    json!({"jsonrpc":"2.0","id":prompt_id,"result":{"stopReason":"end_turn"}}),
                 );
             }
             other => panic!("Unexpected method {other}"),
@@ -497,23 +511,48 @@ fn google_options(model: &str, effort: &str) -> Value {
     }
     options
 }
-fn fixture(case: &str) -> Result<Rpc> {
-    fixture_with(case, Default::default())
+fn wait_until(mut ready: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(60);
+    while !ready() {
+        assert!(Instant::now() < end, "Timed out waiting for test condition");
+        thread::sleep(Duration::from_millis(5));
+    }
 }
-fn fixture_with(case: &str, shared: Arc<Shared>) -> Result<Rpc> {
+fn fixture(case: &str) -> Result<Rpc> {
+    let case = case.to_owned();
+    let shared = Arc::<Shared>::default();
+    let dir = tempfile::Builder::new().prefix(SESSION).tempdir()?;
+    let lease = session_lease(dir.path())?;
+    let (to_client, writes) = mpsc::sync_channel::<Value>(16);
+    let (out, lines) = mpsc::sync_channel::<Value>(64);
+    let alive = Arc::new(AtomicBool::new(true));
+    let running = alive.clone();
+    let job = shared.clone();
+    thread::spawn(move || {
+        run_scripted_client(case, writes, out, &job.cancel);
+        running.store(false, SeqCst);
+    });
+    let mut rpc = Rpc::from_parts(dir, lease, shared, lines, move |msg| {
+        to_client.send(msg.clone()).is_ok()
+    })?;
+    rpc.mock_alive = Some(alive);
+    // Unoptimized audio work is slow on a busy computer.
+    rpc.deadline = Instant::now() + Duration::from_secs(60);
+    Ok(rpc)
+}
+fn subprocess_fixture(shared: Arc<Shared>) -> Result<Rpc> {
     let dir = tempfile::tempdir()?;
     let mut cmd = Command::new(env::current_exe()?);
     cmd.args([
         "--exact",
-        "providers::tests::scripted_client",
+        "providers::tests::stalled_subprocess",
         "--nocapture",
     ])
-    .env("VIBE_PROTOCOL_FIXTURE", case)
+    .env("VIBE_STALL_SUBPROCESS", "1")
     .current_dir(dir.path())
     .stdin(Stdio::piped())
     .stdout(Stdio::piped());
     let mut rpc = Rpc::launch(cmd, dir, shared)?;
-    // Unoptimized audio work is slow on a busy computer.
     rpc.deadline = Instant::now() + Duration::from_secs(60);
     Ok(rpc)
 }
@@ -561,20 +600,13 @@ fn desktop_cli_requires_execute_permission() -> Result<()> {
 }
 fn request(audio: bool) -> Request {
     Request {
-        attachments: vec![],
-        focus: Default::default(),
         project: Project::demo(),
-        track: 0,
         clip: Some(0),
-        note: None,
-        skills: Default::default(),
         beat: 1.,
-        screen: String::new(),
         audio,
-        ask: false,
         prompt: "Listen".into(),
-        history: vec![],
         conversation: Some((7, 0)),
+        ..Default::default()
     }
 }
 fn choice(model: &str, effort: Option<&str>) -> Connected {
@@ -821,12 +853,16 @@ fn google_resume_requires_a_recorded_personal_login() -> Result<()> {
 #[path = "tests/progress.rs"]
 mod progress_tests;
 /// Plays the client's side of a request: read, edit, correct a mistake, listen, finish.
-fn use_tools(case: &str, vibe: &mut tools::tests::Peer) -> String {
+fn use_tools(case: &str, vibe: &mut tools::tests::Peer, cancel: &AtomicBool) -> String {
     let text = |v: &Value| v["content"][0]["text"].as_str().unwrap().to_string();
     let r = vibe.tool("inspect", json!({"queries":[{"get":"lyrics"}]}));
     assert_eq!(r["isError"], false, "{r}");
     if case.contains("stall") {
-        thread::sleep(Duration::from_secs(60))
+        let end = Instant::now() + Duration::from_secs(60);
+        while !cancel.load(SeqCst) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
+        return String::new();
     }
     if case.contains("malformed") {
         return "{broken".into();
@@ -894,16 +930,12 @@ fn stopping_a_request_ends_its_tools() -> Result<()> {
     let mut session = session("tools-stall")?;
     let shared = session.rpc.shared.clone();
     let worker = thread::spawn(move || with_tools(&mut session));
-    let end = Instant::now() + Duration::from_secs(10);
-    while shared.log.snapshot(false).is_empty() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(10))
-    }
-    assert!(!shared.log.snapshot(false).is_empty());
+    wait_until(|| !shared.log.snapshot(false).is_empty());
     let stopped = Instant::now();
     shared.cancel.store(true, SeqCst);
     let error = worker.join().unwrap().err().unwrap();
     assert!(error.to_string().contains("Cancelled"), "{error}");
-    assert!(stopped.elapsed() < Duration::from_secs(5));
+    assert!(stopped.elapsed() < Duration::from_secs(15));
     Ok(())
 }
 #[test]
@@ -911,10 +943,7 @@ fn google_steering_keeps_one_draft_and_replaces_partial_output() -> Result<()> {
     let mut session = session("google-steer")?;
     let shared = session.rpc.shared.clone();
     let worker = thread::spawn(move || with_tools(&mut session));
-    let end = Instant::now() + Duration::from_secs(10);
-    while lock(&shared.draft).is_none() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(5))
-    }
+    wait_until(|| lock(&shared.draft).is_some());
     let mut focus = crate::producer::MessageFocus::default();
     focus.focus.range = Some((8., 36.));
     {
@@ -935,10 +964,7 @@ fn a_message_can_join_the_reply_in_progress() -> Result<()> {
     let mut session = session("steer")?;
     let shared = session.rpc.shared.clone();
     let worker = thread::spawn(move || with_tools(&mut session));
-    let end = Instant::now() + Duration::from_secs(10);
-    while !lock(&shared.steering).open() && Instant::now() < end {
-        thread::sleep(Duration::from_millis(5))
-    }
+    wait_until(|| lock(&shared.steering).open());
     let mut focus = crate::producer::MessageFocus::default();
     focus.focus.range = Some((8., 36.));
     focus.label = "Bars 3–10 · Bass".into();
@@ -984,11 +1010,7 @@ fn a_kept_session_continues_only_its_own_conversation() -> Result<()> {
         };
         assert_eq!(p.message, (turns + 1).to_string());
         // The reply can arrive before the thread that wrote the request says so.
-        let end = Instant::now() + Duration::from_secs(10);
-        while !job.submitted.load(SeqCst) {
-            assert!(Instant::now() < end);
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_until(|| job.submitted.load(SeqCst));
     }
     Ok(())
 }

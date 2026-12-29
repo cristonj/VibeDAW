@@ -455,8 +455,7 @@ mod tests {
     use AutomationTarget::*;
 
     fn studio() -> Studio {
-        let ctx = Context::default();
-        let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx));
+        let mut s = testkit::studio(&Context::default());
         s.plugged.example();
         s
     }

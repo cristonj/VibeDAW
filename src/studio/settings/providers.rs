@@ -26,6 +26,17 @@ impl Plan {
         }
     }
 }
+/// The box one provider's name, state and choices sit in.
+fn plate(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
+    frame(Color32::from_white_alpha(9), 13, 10)
+        .corner_radius(9.)
+        .stroke(Stroke::new(1_f32, Color32::from_white_alpha(20)))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing = vec2(8., 5.);
+            content(ui);
+        });
+}
 #[derive(Default)]
 pub(super) struct Asked {
     browser: catalog::Browser,
@@ -317,148 +328,142 @@ impl Studio {
         let working = self.working_on(p);
         let locked = working > 0 || crate::updates::installing(p);
         let missing = client == ClientUpdate::Missing;
-        frame(Color32::from_white_alpha(9), 13, 10)
-            .corner_radius(9.)
-            .stroke(Stroke::new(1_f32, Color32::from_white_alpha(20)))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8., 5.);
-                ui.horizontal(|ui| {
-                    let (dot, _) = ui.allocate_exact_size(vec2(9., 20.), Sense::hover());
-                    let ink = match account.standing {
-                        Standing::Connected => MINT,
-                        Standing::Checking => AMBER,
-                        _ => Color32::from_white_alpha(60),
-                    };
-                    ui.painter().circle_filled(dot.center(), 4., ink);
-                    ui.label(title(p.title(), 14.5));
-                    if let Some(v) = client.version() {
-                        ui.label(RichText::new(v).size(12.5).color(DIM));
-                    }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        if missing {
-                            return;
-                        }
-                        let was =
-                            matches!(account.standing, Standing::Connected | Standing::Checking);
-                        let mut on = was;
-                        ui.add_enabled(!locked, switch(&mut on, "", MINT))
-                            .on_hover_text(if was {
-                                format!("Turn off in Vibe. {} stays signed in.", short(p))
-                            } else {
-                                "Turn on. Signs in with the provider if you haven’t yet.".into()
-                            })
-                            .on_disabled_hover_text(BUSY)
-                            .widget_info(|| {
-                                let name = format!("Use {}", p.title());
-                                WidgetInfo::selected(WidgetType::Checkbox, !locked, was, name)
-                            });
-                        if on && !was {
-                            self.producer.sign_in(p);
-                        } else if was && !on {
-                            self.producer.leave(p);
-                            self.book.providers.forget(p);
-                        }
-                        if working > 0 {
-                            let s = if working == 1 { "" } else { "s" };
-                            let text = format!("{working} thread{s} working");
-                            ui.label(RichText::new(text).size(12.5).color(MINT));
-                        }
-                    });
-                });
-                let report = self.book.providers.report(p);
-                self.provider_line(ui, p, &account, report.as_ref(), missing);
-                if account.standing == Standing::Connected {
-                    let asking = {
-                        let plans = self.book.providers.plans.lock().unwrap();
-                        match &plans[p.slot()] {
-                            Plan::Failed(e) => Err(e.clone()),
-                            Plan::Asking(None) => Ok(true),
-                            _ => Ok(false),
-                        }
-                    };
-                    for limit in report.iter().flat_map(|r| &r.limits) {
-                        limit_bar(ui, limit);
-                    }
-                    match asking {
-                        Ok(true) => {
-                            ui.horizontal(|ui| {
-                                ui.spinner();
-                                label(ui, "Reading your plan…");
-                            });
-                        }
-                        Err(e) => label(ui, &format!("Limits unavailable. {e}")),
-                        _ => {}
-                    }
-                    let today = self.spent_today(p);
-                    if today.turns > 0 {
-                        label(ui, &format!("Vibe today   {}", turns(today)));
-                    }
-                }
-                ui.add_space(2.);
-                let mut below = false;
-                let link = |ui: &mut Ui| {
-                    if let Some(url) = p.usage() {
-                        ui.hyperlink_to(RichText::new("Plan and billing").size(12.5), url);
-                    }
+        plate(ui, |ui| {
+            ui.horizontal(|ui| {
+                let (dot, _) = ui.allocate_exact_size(vec2(9., 20.), Sense::hover());
+                let ink = match account.standing {
+                    Standing::Connected => MINT,
+                    Standing::Checking => AMBER,
+                    _ => Color32::from_white_alpha(60),
                 };
-                ui.horizontal(|ui| {
-                    self.client_status(ui, p);
+                ui.painter().circle_filled(dot.center(), 4., ink);
+                ui.label(title(p.title(), 14.5));
+                if let Some(v) = client.version() {
+                    ui.label(RichText::new(v).size(12.5).color(DIM));
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if missing {
                         return;
                     }
-                    match account.standing {
-                        Standing::Connected => {
-                            if self.book.providers.leaving == Some(p) {
-                                if ui.ink_button("Sign out everywhere").clicked() {
-                                    self.producer.sign_out(p);
-                                    self.book.providers.forget(p);
-                                    self.book.providers.leaving = None;
-                                }
-                                if ui.ink_button("Cancel").clicked() {
-                                    self.book.providers.leaving = None;
-                                }
-                                return;
-                            }
-                            if ui
-                                .add_enabled(!locked, InkButton::new("Sign out…"))
-                                .on_disabled_hover_text(BUSY)
-                                .on_hover_text(format!(
-                                    "Signs {} out for every app on this computer.",
-                                    short(p)
-                                ))
-                                .clicked()
-                            {
-                                self.book.providers.leaving = Some(p);
-                            }
-                        }
-                        Standing::Checking => {
-                            ui.spinner();
-                            if ui.ink_button("Cancel").clicked() {
-                                self.producer.leave(p);
-                            }
-                        }
-                        Standing::SignedOut | Standing::Disconnected => {
-                            if ui
-                                .add_enabled(!locked, InkButton::new("Sign in"))
-                                .on_disabled_hover_text(BUSY)
-                                .on_hover_text("Signs in with the provider if you haven’t yet.")
-                                .clicked()
-                            {
-                                self.producer.sign_in(p);
-                            }
-                        }
+                    let was = matches!(account.standing, Standing::Connected | Standing::Checking);
+                    let mut on = was;
+                    ui.add_enabled(!locked, switch(&mut on, "", MINT))
+                        .on_hover_text(if was {
+                            format!("Turn off in Vibe. {} stays signed in.", short(p))
+                        } else {
+                            "Turn on. Signs in with the provider if you haven’t yet.".into()
+                        })
+                        .on_disabled_hover_text(BUSY)
+                        .widget_info(|| {
+                            let name = format!("Use {}", p.title());
+                            WidgetInfo::selected(WidgetType::Checkbox, !locked, was, name)
+                        });
+                    if on && !was {
+                        self.producer.sign_in(p);
+                    } else if was && !on {
+                        self.producer.leave(p);
+                        self.book.providers.forget(p);
                     }
-                    if ui.available_width() > 108. {
-                        ui.with_layout(Layout::right_to_left(Align::Center), link);
-                    } else {
-                        below = true;
+                    if working > 0 {
+                        let s = if working == 1 { "" } else { "s" };
+                        let text = format!("{working} thread{s} working");
+                        ui.label(RichText::new(text).size(12.5).color(MINT));
                     }
                 });
-                if below {
-                    link(ui);
+            });
+            let report = self.book.providers.report(p);
+            self.provider_line(ui, p, &account, report.as_ref(), missing);
+            if account.standing == Standing::Connected {
+                let asking = {
+                    let plans = self.book.providers.plans.lock().unwrap();
+                    match &plans[p.slot()] {
+                        Plan::Failed(e) => Err(e.clone()),
+                        Plan::Asking(None) => Ok(true),
+                        _ => Ok(false),
+                    }
+                };
+                for limit in report.iter().flat_map(|r| &r.limits) {
+                    limit_bar(ui, limit);
+                }
+                match asking {
+                    Ok(true) => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            label(ui, "Reading your plan…");
+                        });
+                    }
+                    Err(e) => label(ui, &format!("Limits unavailable. {e}")),
+                    _ => {}
+                }
+                let today = self.spent_today(p);
+                if today.turns > 0 {
+                    label(ui, &format!("Vibe today   {}", turns(today)));
+                }
+            }
+            ui.add_space(2.);
+            let mut below = false;
+            let link = |ui: &mut Ui| {
+                if let Some(url) = p.usage() {
+                    ui.hyperlink_to(RichText::new("Plan and billing").size(12.5), url);
+                }
+            };
+            ui.horizontal(|ui| {
+                self.client_status(ui, p);
+                if missing {
+                    return;
+                }
+                match account.standing {
+                    Standing::Connected => {
+                        if self.book.providers.leaving == Some(p) {
+                            if ui.ink_button("Sign out everywhere").clicked() {
+                                self.producer.sign_out(p);
+                                self.book.providers.forget(p);
+                                self.book.providers.leaving = None;
+                            }
+                            if ui.ink_button("Cancel").clicked() {
+                                self.book.providers.leaving = None;
+                            }
+                            return;
+                        }
+                        if ui
+                            .add_enabled(!locked, InkButton::new("Sign out…"))
+                            .on_disabled_hover_text(BUSY)
+                            .on_hover_text(format!(
+                                "Signs {} out for every app on this computer.",
+                                short(p)
+                            ))
+                            .clicked()
+                        {
+                            self.book.providers.leaving = Some(p);
+                        }
+                    }
+                    Standing::Checking => {
+                        ui.spinner();
+                        if ui.ink_button("Cancel").clicked() {
+                            self.producer.leave(p);
+                        }
+                    }
+                    Standing::SignedOut | Standing::Disconnected => {
+                        if ui
+                            .add_enabled(!locked, InkButton::new("Sign in"))
+                            .on_disabled_hover_text(BUSY)
+                            .on_hover_text("Signs in with the provider if you haven’t yet.")
+                            .clicked()
+                        {
+                            self.producer.sign_in(p);
+                        }
+                    }
+                }
+                if ui.available_width() > 108. {
+                    ui.with_layout(Layout::right_to_left(Align::Center), link);
+                } else {
+                    below = true;
                 }
             });
+            if below {
+                link(ui);
+            }
+        });
     }
     /// Who is signed in, or what to do about it.
     fn provider_line(

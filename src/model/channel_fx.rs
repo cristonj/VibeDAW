@@ -27,6 +27,16 @@ pub struct Band {
     #[serde(default = "default_q")]
     pub q: f32,
 }
+impl Band {
+    pub fn high_pass(freq: f32) -> Self {
+        Self {
+            kind: BandKind::HighPass,
+            freq,
+            gain_db: 0.,
+            q: 0.707,
+        }
+    }
+}
 fn default_q() -> f32 {
     0.71
 }
@@ -41,6 +51,19 @@ pub struct Compressor {
     pub makeup_db: f32,
     /// 0 dry, 1 fully compressed.
     pub mix: f32,
+}
+impl Compressor {
+    /// Steady-state attenuation before attack, release and makeup gain.
+    pub fn reduction_db(&self, input_db: f32) -> f32 {
+        let over = input_db - self.threshold_db;
+        let k = self.knee_db;
+        let above = if over.abs() < k * 0.5 {
+            (over + k * 0.5).powi(2) / (2. * k)
+        } else {
+            over.max(0.)
+        };
+        above * (1. - 1. / self.ratio)
+    }
 }
 impl Default for Compressor {
     fn default() -> Self {

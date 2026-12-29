@@ -5,10 +5,7 @@ use crate::{
     dsp::analysis::{self, Levels},
     parallel,
 };
-use std::{
-    collections::HashMap,
-    sync::{Mutex, PoisonError},
-};
+use std::{collections::HashMap, sync::Mutex};
 
 pub(super) const RATE: u32 = crate::audio::EXPORT_RATE;
 /// The longest passage one question can cover, which is a whole song.
@@ -80,8 +77,7 @@ pub(super) fn short(draft: &Project, old: &Project, from: f32, to: f32) -> f32 {
 pub(super) struct Cache(Mutex<HashMap<Key, Measured>>);
 impl Cache {
     fn get(&self, passage: &Passage) -> Option<Measured> {
-        let known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known.get(&passage.key()).cloned()
+        lock(&self.0).get(&passage.key()).cloned()
     }
     /// Measures `passages` of `draft` or `old`, rendering whatever is new side by side.
     pub fn measure(
@@ -107,8 +103,7 @@ impl Cache {
             })
         });
         for (passage, measured) in missing.iter().zip(fresh) {
-            let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            known.insert(passage.key(), measured?);
+            lock(&self.0).insert(passage.key(), measured?);
         }
         passages
             .iter()
@@ -117,8 +112,7 @@ impl Cache {
     }
     /// Forgets the draft after an edit. The song as sent never changes.
     pub fn changed(&self) {
-        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known.retain(|key, _| key.0)
+        lock(&self.0).retain(|key, _| key.0)
     }
     /// Compares a changed passage before and after. True means something needs attention.
     pub fn check(

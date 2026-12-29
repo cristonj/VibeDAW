@@ -22,10 +22,12 @@ type Notes = Arc<[Heard]>;
 const WANTED: Duration = Duration::from_millis(1500);
 /// Beats between two notes that a reader should not see as a rest.
 const BREATH: f32 = 0.3;
+/// Seconds of a note struck before the clip that are only it fading.
+const TAIL: f64 = 0.15;
 
 /// What to listen for in a recording.
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kind {
     Notes,
     Guitar,
     Hits,
@@ -153,6 +155,13 @@ fn recording<'a>(p: &'a Project, c: &Clip) -> Option<&'a Arc<Sample>> {
 pub(super) fn has_recording(p: &Project, t: &Track) -> bool {
     t.clips.iter().any(|c| recording(p, c).is_some())
 }
+/// The notes of a clip's recording where the clip sounds them, as long as they
+/// were played. Blocks. None when cancelled, or without a recording.
+pub(crate) fn notes(p: &Project, c: &Clip, kind: Kind, cancel: Cancel) -> Option<Vec<Note>> {
+    let sample = recording(p, c)?;
+    let heard = hear(sample, kind, cancel)?;
+    Some(place(c, sample, &heard, kind, &p.clock(), TAIL))
+}
 
 /// A track with its recordings written out, and what that was made from.
 pub(super) struct Reading {
@@ -231,7 +240,11 @@ pub(super) fn update(
     let clips = t.clips.iter().zip(&notes).map(|(c, heard)| {
         let mut c = c.clone();
         if let (Some(heard), Some(sample)) = (heard, recording(p, &c)) {
-            c.notes = place(&c, sample, heard, kind, clock).into();
+            let mut notes = place(&c, sample, heard, kind, clock, 0.);
+            if kind != Kind::Hits {
+                join(&mut notes);
+            }
+            c.notes = notes.into();
         }
         c
     });
@@ -249,8 +262,16 @@ pub(super) fn update(
     }));
 }
 
-/// Where a clip sounds each note of its recording, in beats from its start.
-fn place(c: &Clip, sample: &Arc<Sample>, heard: &[Heard], kind: Kind, clock: &Clock) -> Vec<Note> {
+/// Where a clip sounds each note of its recording, in beats from its start. A
+/// note without its beginning has to go on for longer than `tail` seconds.
+fn place(
+    c: &Clip,
+    sample: &Arc<Sample>,
+    heard: &[Heard],
+    kind: Kind,
+    clock: &Clock,
+    tail: f64,
+) -> Vec<Note> {
     let start = c.start as f64;
     let first = clock.seconds(start);
     let end = clock.span(start, start + c.length as f64);
@@ -264,7 +285,10 @@ fn place(c: &Clip, sample: &Arc<Sample>, heard: &[Heard], kind: Kind, clock: &Cl
         if !(0. ..=127.).contains(&pitch) {
             continue;
         }
-        for (a, b) in place.times(h.start as f64, h.end as f64) {
+        for (a, b, cut) in place.times(h.start as f64, h.end as f64) {
+            if cut && b - a < tail {
+                continue;
+            }
             let a = beat(a).max(0.);
             let b = beat(b).min(c.length);
             if b > a {
@@ -273,13 +297,13 @@ fn place(c: &Clip, sample: &Arc<Sample>, heard: &[Heard], kind: Kind, clock: &Cl
         }
     }
     out.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.pitch.cmp(&b.pitch)));
-    if kind == Kind::Hits {
-        return out;
-    }
-    // Singers breathe and strings ring on. Readers expect the written rhythm,
-    // so a release close to the next attack meets it.
-    let starts: Vec<_> = out.iter().map(|n| n.start).collect();
-    for n in &mut out {
+    out
+}
+/// Singers breathe and strings ring on. Readers expect the written rhythm, so a
+/// release close to the next attack meets it.
+fn join(notes: &mut [Note]) {
+    let starts: Vec<_> = notes.iter().map(|n| n.start).collect();
+    for n in notes {
         let end = n.start + n.duration;
         let from = starts.partition_point(|&s| s <= (end - BREATH).max(n.start + 0.1));
         if let Some(&next) = starts[from..]
@@ -290,5 +314,33 @@ fn place(c: &Clip, sample: &Arc<Sample>, heard: &[Heard], kind: Kind, clock: &Cl
             n.duration = next - n.start;
         }
     }
-    out
+}
+
+#[test]
+fn the_fading_end_of_an_earlier_note_is_not_written() {
+    let sample = Sample::from_frames(vec![[0.; 2]; 96_000], 48_000).unwrap();
+    let mut c = Clip::new("Split", 0., 2.);
+    (c.sample, c.offset) = (Some(0), 0.5);
+    let note = |start, end, pitch| Heard {
+        start,
+        end,
+        pitch,
+        level: 1.,
+    };
+    // One fades, one is held across the cut and one begins at it.
+    let heard = [note(0., 0.6, 60), note(0., 1.2, 64), note(0.48, 0.6, 67)];
+    let clock = Project::default().clock();
+    let pitches = |tail| {
+        let notes = place(&c, &sample, &heard, Kind::Notes, &clock, tail);
+        notes.iter().map(|n| n.pitch).collect::<Vec<_>>()
+    };
+    assert_eq!(pitches(TAIL), [64, 67]);
+    assert_eq!(pitches(0.), [60, 64, 67]);
+}
+#[test]
+fn only_a_release_close_to_the_next_attack_meets_it() {
+    let note = |start, duration| Note::new(60, start, duration, 0.8);
+    let mut notes = [note(0., 0.8), note(1., 0.5), note(2., 1.)];
+    join(&mut notes);
+    assert_eq!(notes.map(|n| n.duration), [1., 0.5, 1.]);
 }

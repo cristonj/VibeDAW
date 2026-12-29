@@ -6,10 +6,7 @@ pub(super) fn bare(exe: &Path, dir: &Path) -> Result<Command> {
     {
         // npm clients can use /usr/bin/env node. Provide the selected tool's
         // directory to its child process only, without sourcing shell profiles.
-        let paths = env::var_os("PATH").unwrap_or_default();
-        let mut bins: Vec<_> = env::split_paths(&paths)
-            .filter(|p| p.is_absolute())
-            .collect();
+        let mut bins = abs_path_dirs();
         if let Some(parent) = exe.parent() {
             bins.push(parent.to_owned());
         }

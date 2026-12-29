@@ -1,6 +1,7 @@
 ﻿import { useEffect, useRef, useState } from "react";
 import { Platform } from "react-native";
-import { createAudioPlayer, setAudioModeAsync } from "expo-audio";
+import { createAudioPlayer } from "expo-audio";
+import { audioMode } from "../audio";
 import { File, Paths } from "expo-file-system";
 import type { MidiEdit } from "../state";
 import { wav, type Tone } from "./model";
@@ -58,7 +59,7 @@ export function usePreview(onError: (message: string) => void) {
         audio.onerror = fail;
         await audio.play();
       } else {
-        await setAudioModeAsync({ playsInSilentMode: true });
+        await audioMode();
         if (id !== generation.current) return;
         const file = new File(
           Paths.cache,

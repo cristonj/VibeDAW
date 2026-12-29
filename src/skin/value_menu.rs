@@ -51,13 +51,22 @@ pub(crate) fn number_entry(
     range: std::ops::RangeInclusive<f32>,
 ) {
     ui.horizontal(|ui| {
-        ui.label(name);
+        // Match InkButton's visible edge even when the first glyph has a bearing.
+        let label = WidgetText::from(name).into_galley(
+            ui,
+            Some(TextWrapMode::Extend),
+            f32::INFINITY,
+            TextStyle::Body,
+        );
+        ui.add_space(menu_inset(ui) - label.mesh_bounds.left());
+        let label = ui.label(label);
         if ui
             .add(
                 DragValue::new(value)
                     .speed((*range.end() - *range.start()) / 500.)
                     .range(range),
             )
+            .labelled_by(label.id)
             .lost_focus()
             && ui.input(|i| i.key_pressed(Key::Enter))
         {

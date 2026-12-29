@@ -351,7 +351,7 @@ def picture(name, css, alt):
 def retag(html, css):
     """The page with the markup of every figure up to date."""
     for name in NAMES:
-        html = re.sub(rf'(?:<picture><source[^>]*>)?<img src="tour/{name}-\d+[.]webp"[^>]*alt="([^"]*)"[^>]*>(?:</picture>)?',
+        html = re.sub(rf'(?:<picture>(?:<source[^>]*>)*)?<img src="tour/{name}-\d+[.]webp"[^>]*alt="([^"]*)"[^>]*>(?:</picture>)?',
                       lambda old: picture(name, css, old[1]), html)
     return html
 
@@ -393,15 +393,11 @@ if __name__ == "__main__":
         css = (SITE / "style.css").read_text(encoding="utf-8")
         list(pool.map(lambda row: publish(*row, css, args.out), ready))
         page = SITE / "index.html"
-        page.write_bytes(retag(page.read_bytes().decode(), css).encode())
+        source = page.read_text(encoding="utf-8")
+        html = retag(source, css)
+        if html != source:
+            page.write_text(html, encoding="utf-8", newline="\n")
         if not args.names:
             for old in set(args.out.glob("*.webp")) - {args.out / name for name in files(css)}:
                 old.unlink()
-        page = SITE / "index.html"
-        html = page.read_text(encoding="utf-8")
-        for name in NAMES:
-            # A figure's markup follows its crop, so the two can't disagree.
-            html = re.sub(rf'(?:<picture>(?:(?!</picture>).)*?)?<img src="tour/{name}-\d+[.]webp"[^>]*?alt="([^"]*)">(?:</picture>)?',
-                          lambda m: picture(name, css, m[1]), html)
-        page.write_text(html, encoding="utf-8", newline="\n")
         print(*(f"{name} {image.size}" for name, image in ready), sep="\n")

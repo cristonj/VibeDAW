@@ -13,7 +13,7 @@ mod phrase;
 mod phrasebook;
 mod rhyme;
 
-pub use arrangement::sections;
+pub use arrangement::{sections, song_from_loop};
 pub use lyrics::lyric;
 
 /// The most alternatives offered for one edit.

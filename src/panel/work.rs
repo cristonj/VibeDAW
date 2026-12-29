@@ -92,12 +92,16 @@ pub(super) fn show(
     };
     let p = ui.painter();
     icon(p, center, glyph, ink);
-    let mut job = egui::text::LayoutJob::simple_singleline(label, FontId::proportional(13.), ink);
-    job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 66.).max(1.));
-    let g = p.layout_job(job);
     let x = r.left() + 21.;
-    let end = x + g.size().x;
-    p.galley(ink_origin(&g, pos2(x, center.y), Align::Min), g, ink);
+    let end = x + truncated_text(
+        p,
+        pos2(x, center.y),
+        Align::Min,
+        label,
+        FontId::proportional(13.),
+        ink,
+        r.width() - 66.,
+    );
     let dots = end + 10.;
     if live.is_some() {
         let motion = ui.style().animation_time > 0.;
@@ -177,17 +181,14 @@ fn recent(ui: &mut Ui, rows: &[Row]) {
             (Icon::Check, DIM)
         };
         icon(p, r.left_center() + vec2(8., 0.), glyph, ink);
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            row.label.clone(),
+        truncated_text(
+            p,
+            r.left_center() + vec2(21., 0.),
+            Align::Min,
+            &row.label,
             FontId::proportional(12.5),
             DIM,
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width((r.width() - 30.).max(1.));
-        let g = p.layout_job(job);
-        p.galley(
-            ink_origin(&g, r.left_center() + vec2(21., 0.), Align::Min),
-            g,
-            DIM,
+            r.width() - 30.,
         );
     }
 }

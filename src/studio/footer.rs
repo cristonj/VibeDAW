@@ -86,6 +86,49 @@ impl Studio {
             }
             hit
         }
+        if !self.projects.open
+            && let Some(now) = self.projects.listening.now()
+            && self.file_job.is_none()
+            && !self.exports.busy()
+            && self.failure.is_none()
+            && self.status_until.is_none()
+        {
+            let playing = now.playing;
+            let caption = format!(
+                "{}   ·   {}:{:02}",
+                now.name,
+                now.at as u64 / 60,
+                now.at as u64 % 60
+            );
+            ui.horizontal_centered(|ui| {
+                use projects::listen::Command;
+                for (text, command) in [
+                    ("Previous", Command::Step(-1)),
+                    (
+                        if playing { "Pause" } else { "Resume" },
+                        Command::Pause(playing),
+                    ),
+                    ("Next", Command::Step(1)),
+                    ("Stop", Command::Stop),
+                ] {
+                    if ui.ink_small_button(text).clicked() {
+                        self.projects.listening.request(command);
+                    }
+                }
+                let width = ui.available_width().min(340.);
+                if ui
+                    .add_sized(
+                        [width, 22.],
+                        InkButton::new(title(caption, 13.).color(MINT)).truncate(),
+                    )
+                    .on_hover_text("Open playlists")
+                    .clicked()
+                {
+                    self.projects.open_listening();
+                }
+            });
+            return;
+        }
         let mono = digits(12.);
         let body = FontId::proportional(12.);
         let clock = self.project.clock();
@@ -284,7 +327,7 @@ impl Studio {
 #[test]
 fn messages_return_and_failures_stay_until_dismissed() {
     let ctx = Context::default();
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let mut s = testkit::studio(&ctx);
     let later = |s: &mut Studio| {
         s.status_until = Some(std::time::Instant::now() - Duration::from_secs(1));
         s.show_footer(&ctx);

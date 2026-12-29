@@ -130,7 +130,7 @@ fn a_thread_of_a_closed_project_opens_with_its_song() -> Result<()> {
     let file = dir.path().join("closed.vibe");
     files::save(&Project::demo(), &file)?;
     let threads = dir.path().join("threads");
-    let start = || Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+    let start = || testkit::studio(&ctx);
     {
         let mut s = start();
         s.workspace.store = Store::open(Some(threads.clone()));

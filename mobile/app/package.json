@@ -5,6 +5,7 @@
   "main": "index.ts",
   "scripts": {
     "start": "expo start",
+    "verify": "npm test && tsc --noEmit && node ../store/check.mjs",
     "test": "node --experimental-strip-types --test tests/*.mjs",
     "eas-build-pre-install": "test -f modules/vibe-connect/ios/lib/libvibe_connect_core.a || bash ../core/build-ios.sh"
   },
@@ -13,7 +14,6 @@
     "@react-native-masked-view/masked-view": "^0.3.2",
     "@react-navigation/native": "7",
     "@react-navigation/native-stack": "7",
-    "@tabler/icons-react-native": "^3.61.0",
     "@types/react": "~19.3.0",
     "expo": "^58.1.4",
     "expo-asset": "~58.0.21",

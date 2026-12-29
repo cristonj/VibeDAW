@@ -24,6 +24,7 @@ mod link;
 pub(crate) mod loudness;
 #[cfg(target_os = "macos")]
 pub(crate) mod mac_app;
+mod media;
 pub(crate) mod metronome;
 mod mix;
 mod palette;
@@ -37,7 +38,7 @@ mod recent;
 mod recording;
 pub(crate) use recording::{RECORD_SECONDS, Route, dictate, record};
 mod score;
-pub(crate) use score::{inspect_score, sheet::Setup as SheetSetup};
+pub(crate) use score::{HeardAs, heard_notes, inspect_score, sheet::Setup as SheetSetup};
 mod selection;
 pub(crate) use selection::EditTarget;
 mod settings;
@@ -49,6 +50,8 @@ mod storage;
 mod tabs;
 #[cfg(windows)]
 mod taskbar;
+#[cfg(test)]
+pub(crate) mod testkit;
 mod thread_browser;
 mod thread_store;
 mod toolbar;

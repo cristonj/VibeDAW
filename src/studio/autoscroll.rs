@@ -155,10 +155,8 @@ fn a_middle_click_scrolls_both_ways_until_the_next_click() {
     let mut frame = |events: Vec<Event>| {
         time += 0.02;
         let mut raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 400.))),
             time: Some(time),
-            events,
-            ..Default::default()
+            ..testkit::window(vec2(400., 400.), 1., events)
         };
         auto.input(&mut raw);
         let _ = ctx.run(raw, |ctx| {
@@ -173,13 +171,9 @@ fn a_middle_click_scrolls_both_ways_until_the_next_click() {
         });
         (offset, clicks)
     };
-    let button = |button, pressed| Event::PointerButton {
-        pos: pos2(200., 200.),
-        button,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
-    frame(vec![Event::PointerMoved(pos2(200., 200.))]);
+    let at = pos2(200., 200.);
+    let button = |button, pressed| testkit::mouse(at, button, pressed, Modifiers::NONE);
+    frame(vec![Event::PointerMoved(at)]);
     frame(vec![button(PointerButton::Middle, true)]);
     frame(vec![button(PointerButton::Middle, false)]);
     assert_eq!(frame(vec![]).0, Vec2::ZERO);

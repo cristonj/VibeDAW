@@ -1,30 +1,27 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { Platform } from "react-native";
-import {
-  useAudioPlayer,
-  useAudioPlayerStatus,
-  setAudioModeAsync,
-} from "expo-audio";
-import { useFocusEffect } from "@react-navigation/native";
+import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { call, demo } from "./connect";
 import { passage, type Song } from "./state";
 import { loopSpan, loopStep, type Loop } from "./loop";
+import { MixTransport } from "./mixTransport";
+import { audioMode, audioSource } from "./audio";
 import { explain } from "./ui";
 
 let transferId = Date.now();
-function source(path: string | number) {
-  return Platform.OS !== "web" &&
-    typeof path === "string" &&
-    path.startsWith("/")
-    ? "file://" + path
-    : path;
-}
 
 export function useMix(
   song: Song,
   verified: boolean,
   loop: boolean,
   range?: Loop,
+  initial = 0,
 ) {
   const player = useAudioPlayer(null, { updateInterval: 50 });
   const state = useAudioPlayerStatus(player);
@@ -40,47 +37,55 @@ export function useMix(
   const [loading, wait] = useState(false);
   const lastRetry = useRef(0);
   const [received, progress] = useState(0);
-  const [loadedRevision, loaded] = useState("");
-  const ready =
-    verified && loadedRevision === song.revision && state.isLoaded && !loading;
+  const [mix, loaded] = useState<Pick<Song, "id" | "revision">>(),
+    // A new mix reports its start until the first seek is done.
+    [landed, land] = useState(false);
+  // The status is a moment behind and still describes the mix just replaced.
+  const currentMix = mix?.id === song.id && mix.revision === song.revision;
+  const ready = currentMix && player.isLoaded && !loading;
 
   const [start, offset] = useState<number>();
   const [pending, mark] = useState(false);
-  const [cursor, move] = useState(0);
+  // The last known place, also before either audio source has loaded.
+  const transport = useRef(new MixTransport()).current;
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const move = useCallback(
+    (at: number) => {
+      transport.time = at;
+      redraw();
+    },
+    [transport],
+  );
   const token = useRef(0);
-  const wantsPlay = useRef(false);
   const inPassage = start !== undefined;
-  // A new revision is on its way and the mix before it is still playing.
-  const swapping =
-    !ready &&
-    !inPassage &&
-    state.playing &&
-    !!loadedRevision &&
-    loadedRevision !== song.revision;
+  // The previous mix still owns the playhead while a revision downloads,
+  // including a seek from the lock screen while paused.
+  const following = inPassage || (landed && mix?.id === song.id);
   const time = inPassage
     ? Math.min(duration, start + (short.currentTime || 0))
-    : ready || swapping
+    : following
       ? state.currentTime || 0
-      : cursor;
+      : transport.time;
   const playing = inPassage ? short.playing : state.playing;
-  // Keep a seek target even when neither audio source has loaded yet.
-  const position = useRef(0);
   const pause = useCallback(() => {
     ++token.current;
-    wantsPlay.current = false;
+    transport.playing = false;
     mark(false);
-    move(position.current);
     player.pause();
     excerpt.pause();
-  }, [player, excerpt]);
+  }, [player, excerpt, transport]);
+  const span = React.useMemo(
+    () => (loop && range && duration ? loopSpan(song, range) : undefined),
+    [loop, range, song, duration],
+  );
   useEffect(() => {
     // A range goes back on its own, so the player only repeats a whole song.
-    player.loop = loop && !range;
-  }, [loop, range, player]);
+    player.loop = loop && !span;
+  }, [loop, span, player]);
   const lastSongId = useRef(song.id);
   useEffect(() => {
-    if (inPassage || ready || swapping) position.current = time;
-  }, [time, inPassage, ready, swapping]);
+    if (following) transport.time = time;
+  }, [time, following, transport]);
   // Only pause and reset when switching to a different song. When the same song
   // gets a new revision (e.g. a fader move), keep playing the current mix until
   // the refreshed mix finishes downloading and hot-swaps in seamlessly.
@@ -88,17 +93,31 @@ export function useMix(
     if (lastSongId.current === song.id) return;
     lastSongId.current = song.id;
     pause();
+    transport.release();
     setPassageError("");
     offset(undefined);
-    move(0);
-    position.current = 0;
-    loaded("");
-  }, [song.id, pause]);
+    // Set the initial position before replacing the audio source. Seeking the
+    // old player would race both this reset and the first seek of the new one.
+    move(Math.max(0, Math.min(initial, duration)));
+    loaded(undefined);
+  }, [song.id, pause, move, transport, initial, duration]);
   // Expose Now Playing controls on the iOS Lock Screen & Control Center.
   const activePlayer = inPassage ? excerpt : player;
+  // A paused song keeps its controls, but a different song or a playlist
+  // must take ownership. The old player may already have been released.
+  useEffect(
+    () => () => {
+      if (Platform.OS !== "web") {
+        try {
+          activePlayer.clearLockScreenControls();
+        } catch {}
+      }
+    },
+    [activePlayer, song.id],
+  );
   useEffect(() => {
     if (Platform.OS === "web") return;
-    if (!playing) return;
+    if (!playing || !song.id) return;
     try {
       activePlayer.setActiveForLockScreen(
         true,
@@ -112,17 +131,14 @@ export function useMix(
         },
       );
     } catch {}
-  }, [playing, activePlayer, song.name, song.bpm]);
+  }, [playing, activePlayer, song.id, song.name, song.bpm]);
   useEffect(() => {
-    if (!verified || !playable) {
-      pause();
-      wait(false);
-      return;
-    }
+    if (!playable) pause();
     const forced = retry !== lastRetry.current;
+    // An undo can bring back the loaded mix while a newer one is on its way.
+    if (currentMix && !forced) fail("");
+    if (!verified || !playable || (currentMix && !forced)) return wait(false);
     lastRetry.current = retry;
-    if (loadedRevision === song.revision && !forced) return;
-    move(position.current);
     let active = true,
       current = true;
     const transfer = ++transferId;
@@ -148,12 +164,14 @@ export function useMix(
       revision: song.revision,
     })
       .then(({ path }) => {
-        if (active) {
-          // The handoff below resumes the new mix from here.
-          move(position.current);
-          player.replace(source(path));
-          loaded(song.revision);
-        }
+        if (!active) return;
+        transport.capture(player);
+        // Left playing, the player would start the new mix from the top. The
+        // handoff below resumes it in place.
+        player.pause();
+        player.replace(audioSource(path));
+        land(false);
+        loaded({ id: song.id, revision: song.revision });
       })
       .catch((e) => {
         if (active) fail(explain(e));
@@ -167,46 +185,76 @@ export function useMix(
       active = current = false;
       clearTimeout(timer);
     };
-  }, [verified, song.id, song.revision, retry, player, playable, pause]);
+  }, [
+    verified,
+    song.id,
+    song.revision,
+    retry,
+    player,
+    playable,
+    pause,
+    transport,
+  ]);
 
   // Keep the short player alive until the full file has loaded. A later seek,
   // stop or navigation invalidates both the snippet request and its handoff.
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || (landed && start === undefined && !pending)) return;
     setPassageError("");
+    let active = true;
     const request = ++token.current;
-    const at = Math.min(
-      duration,
-      start === undefined ? cursor : start + excerpt.currentTime,
-    );
+    transport.capture(excerpt);
+    const at = Math.min(duration, transport.time);
     excerpt.pause();
     offset(undefined);
-    mark(false);
+    move(at);
+    mark(transport.playing);
     player
-      .seekTo(at)
+      .seekTo(at, 0, 0)
       .then(() => {
-        if (request === token.current && wantsPlay.current) player.play();
+        if (active && request === token.current && transport.playing)
+          player.play();
       })
       .catch((e) => {
-        if (request === token.current) fail(explain(e));
+        if (active && request === token.current) fail(explain(e));
+      })
+      .finally(() => {
+        if (!active) return;
+        transport.follow(player);
+        if (request === token.current) mark(false);
+        land(true);
       });
+    return () => {
+      active = false;
+    };
     // Only switch on the transition to ready, never on playback ticks.
   }, [ready, player, excerpt]);
   async function playFrom(at: number) {
     const request = ++token.current;
-    wantsPlay.current = true;
+    transport.release();
+    transport.time = at;
+    transport.playing = true;
     setPassageError("");
     mark(true);
     try {
-      await setAudioModeAsync({
-        playsInSilentMode: true,
-        shouldPlayInBackground: true,
-      });
+      await audioMode();
       if (request !== token.current) return;
       if (ready) {
         if (Math.abs(player.currentTime - at) > 0.05 || at === 0)
-          await player.seekTo(at);
-        if (request === token.current) player.play();
+          await player.seekTo(at, 0, 0);
+        if (request === token.current) {
+          transport.follow(player);
+          player.play();
+        }
+      } else if (
+        start !== undefined &&
+        Math.abs(start + excerpt.currentTime - at) < 0.1 &&
+        excerpt.currentTime < excerpt.duration - 0.05
+      ) {
+        // Paused inside this passage.
+        offset(start);
+        transport.follow(excerpt, start);
+        excerpt.play();
       } else {
         const range = passage(at, duration);
         const result = await call<{ path: string | number }>({
@@ -218,13 +266,14 @@ export function useMix(
           ...range,
         });
         if (request !== token.current) return;
-        excerpt.replace(source(result.path));
+        excerpt.replace(audioSource(result.path));
         offset(range.from);
+        transport.follow(excerpt, range.from);
         excerpt.play();
       }
     } catch (e) {
       if (request === token.current) {
-        wantsPlay.current = false;
+        transport.playing = false;
         setPassageError(explain(e));
       }
     } finally {
@@ -232,37 +281,40 @@ export function useMix(
     }
   }
   useEffect(() => {
-    if (ready && state.didJustFinish && !loop) wantsPlay.current = false;
+    if (ready && state.didJustFinish) {
+      // A range that ends with the song can get here before its timer.
+      if (span && transport.playing) void playFrom(span.from);
+      else if (!loop) transport.playing = false;
+    }
     if (
       !ready &&
       start !== undefined &&
       short.didJustFinish &&
-      wantsPlay.current
+      transport.playing
     ) {
       const end = Math.min(duration, start + short.duration);
+      transport.release();
       offset(undefined);
       move(end);
       if (end < duration - 0.05 || loop) void playFrom(end);
-      else wantsPlay.current = false;
+      else transport.playing = false;
     }
   }, [state.didJustFinish, short.didJustFinish, ready, start, loop]);
   function seek(t: number) {
     const at = Math.max(0, Math.min(duration, t));
     if (ready) {
-      player.seekTo(at).catch((e) => fail(explain(e)));
+      move(at);
+      player.seekTo(at, 0, 0).catch((e) => fail(explain(e)));
       return;
     }
-    const resume = wantsPlay.current;
+    transport.capture(activePlayer);
+    const resume = transport.playing;
     pause();
-    offset(undefined);
     move(at);
-    position.current = at;
+    land(false);
+    offset(undefined);
     if (resume) void playFrom(at);
   }
-  const span = React.useMemo(
-    () => (loop && range && duration ? loopSpan(song, range) : undefined),
-    [loop, range, song, duration],
-  );
   const again = useRef(seek);
   again.current = seek;
   useEffect(() => {
@@ -275,22 +327,12 @@ export function useMix(
     return () => clearTimeout(timer);
   }, [span, playing, time]);
   function toggle() {
-    if (!playable || !verified) return;
     if (playing || pending) return pause();
-    if (inPassage && !ready && excerpt.currentTime < excerpt.duration - 0.05) {
-      wantsPlay.current = true;
-      void setAudioModeAsync({
-        playsInSilentMode: true,
-        shouldPlayInBackground: true,
-      })
-        .catch(() => {})
-        .finally(() => {
-          if (wantsPlay.current) excerpt.play();
-        });
-      return;
-    }
-    const past = span && time >= span.to - 0.05;
-    void playFrom(past ? span.from : passage(time, duration).from);
+    if (!playable || !verified) return;
+    // A seek in the same press shows in `time` only later.
+    const at = transport.time;
+    const past = span && at >= span.to - 0.05;
+    void playFrom(past ? span.from : passage(at, duration).from);
   }
   return {
     player: inPassage ? excerpt : player,

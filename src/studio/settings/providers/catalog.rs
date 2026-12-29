@@ -411,78 +411,73 @@ impl Studio {
             p.hint().into()
         };
         let mut config = false;
-        frame(Color32::from_white_alpha(9), 13, 10)
-            .corner_radius(9.)
-            .stroke(Stroke::new(1_f32, Color32::from_white_alpha(20)))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing = vec2(8., 5.);
-                ui.horizontal(|ui| {
-                    badge(ui, p);
-                    let w = (ui.available_width() - 64.).max(90.);
-                    ui.allocate_ui_with_layout(vec2(w, 36.), Layout::top_down(Align::Min), |ui| {
-                        ui.spacing_mut().item_spacing.y = 1.;
-                        ui.add(Label::new(title(&name, 14.5)).truncate())
-                            .on_hover_text(&name);
-                        ui.add(
-                            Label::new(RichText::new(&hint).size(12.).color(if ready {
-                                MINT
-                            } else {
-                                DIM
-                            }))
-                            .truncate(),
-                        )
-                        .on_hover_text(&hint);
-                    });
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let mut on = checking || ready;
-                        if ui
-                            .add_enabled(!locked, switch(&mut on, "", MINT))
-                            .on_hover_text("Use this provider in Cue")
-                            .on_disabled_hover_text(BUSY)
-                            .changed()
-                        {
-                            if on {
-                                self.producer.sign_in(p);
-                            } else {
-                                self.producer.leave(p);
-                            }
-                        }
-                    });
+        plate(ui, |ui| {
+            ui.horizontal(|ui| {
+                badge(ui, p);
+                let w = (ui.available_width() - 64.).max(90.);
+                ui.allocate_ui_with_layout(vec2(w, 36.), Layout::top_down(Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 1.;
+                    ui.add(Label::new(title(&name, 14.5)).truncate())
+                        .on_hover_text(&name);
+                    ui.add(
+                        Label::new(RichText::new(&hint).size(12.).color(if ready {
+                            MINT
+                        } else {
+                            DIM
+                        }))
+                        .truncate(),
+                    )
+                    .on_hover_text(&hint);
                 });
-                if let Some(error) = account.problem {
-                    ui.add(Label::new(RichText::new(error).size(12.).color(AMBER)).wrap());
-                }
-                ui.horizontal_wrapped(|ui| {
-                    if checking {
-                        ui.spinner();
-                        if ui.ink_button("Cancel").clicked() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let mut on = checking || ready;
+                    if ui
+                        .add_enabled(!locked, switch(&mut on, "", MINT))
+                        .on_hover_text("Use this provider in Cue")
+                        .on_disabled_hover_text(BUSY)
+                        .changed()
+                    {
+                        if on {
+                            self.producer.sign_in(p);
+                        } else {
                             self.producer.leave(p);
                         }
-                    } else if ui
-                        .add_enabled(
-                            !locked,
-                            InkButton::new(if ready { "Refresh models" } else { "Connect" }),
-                        )
-                        .on_disabled_hover_text(BUSY)
-                        .clicked()
-                    {
-                        self.producer.sign_in(p);
-                    }
-                    if ui
-                        .add_enabled(!locked && !checking, InkButton::new("Configure"))
-                        .clicked()
-                    {
-                        config = true;
-                    }
-                    if let Some(v) = self.updates.client(p).version() {
-                        ui.label(RichText::new(v).size(12.).color(DIM));
-                    }
-                    if !ready {
-                        ui.hyperlink_to("Setup guide", p.install());
                     }
                 });
             });
+            if let Some(error) = account.problem {
+                ui.add(Label::new(RichText::new(error).size(12.).color(AMBER)).wrap());
+            }
+            ui.horizontal_wrapped(|ui| {
+                if checking {
+                    ui.spinner();
+                    if ui.ink_button("Cancel").clicked() {
+                        self.producer.leave(p);
+                    }
+                } else if ui
+                    .add_enabled(
+                        !locked,
+                        InkButton::new(if ready { "Refresh models" } else { "Connect" }),
+                    )
+                    .on_disabled_hover_text(BUSY)
+                    .clicked()
+                {
+                    self.producer.sign_in(p);
+                }
+                if ui
+                    .add_enabled(!locked && !checking, InkButton::new("Configure"))
+                    .clicked()
+                {
+                    config = true;
+                }
+                if let Some(v) = self.updates.client(p).version() {
+                    ui.label(RichText::new(v).size(12.).color(DIM));
+                }
+                if !ready {
+                    ui.hyperlink_to("Setup guide", p.install());
+                }
+            });
+        });
         if config {
             self.book.providers.browser.edit(p, setup);
         }

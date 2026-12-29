@@ -99,9 +99,9 @@ a store and log written by Vibe.
 ### Worker API
 
 `Timeline::repo` returns a cloneable worker handle. Use `checkout` to read a
-`Project` without moving HEAD and `commit` to advance a named version. `log`
-accepts a limit and an optional starting reference. `show` returns metadata,
-parents, version names and tags. References support HEAD, names, tags, unique
+`Project` without moving HEAD. `log` accepts a limit and an optional starting
+reference and returns metadata, parents, version names and tags. Queue writes
+through `Timeline` so the editor stays responsive. References support HEAD, names, tags, unique
 reachable hash prefixes and first-parent suffixes such as `HEAD~2`. Calls wait for
 earlier work on the background queue, so keep them off UI and audio threads.
 

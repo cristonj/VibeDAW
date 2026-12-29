@@ -107,9 +107,7 @@ fn catalog(provider: Provider, session: &Value) -> Result<Connected> {
         None => vec![current.to_owned()],
     };
     ids.retain(|id| {
-        !id.is_empty()
-            && id.len() <= 256
-            && !id.contains(char::is_control)
+        valid_model_id(id)
             && (provider != Provider::OpenCode
                 || id
                     .split_once('/')
@@ -186,11 +184,14 @@ pub(super) fn turn(
         }
     }
     if let Some(level) = selected.checked_effort()? {
-        acp::choose(&mut s.rpc, &mut s.catalog, &s.id, "thought_level", level)?;
-        ensure!(
-            acp::current_model(&s.catalog) == model,
-            "The active model changed. Reconnect before sending."
-        );
+        acp::apply_effort(
+            &mut s.rpc,
+            &mut s.catalog,
+            &s.id,
+            model,
+            level,
+            "The active model changed. Reconnect before sending.",
+        )?;
     }
     check_mode(provider, &s.catalog)?;
     options.listen = false;

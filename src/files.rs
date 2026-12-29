@@ -139,7 +139,6 @@ impl Sample {
     }
     /// A new project recording from processed audio, stored as 24-bit stereo FLAC.
     /// Levels above full scale are clamped, so trim first.
-    #[allow(dead_code)]
     pub(crate) fn from_frames(frames: Vec<[f32; 2]>, rate: u32) -> Result<Arc<Self>> {
         ensure!(!frames.is_empty(), "No audio frames");
         let bytes = flac::encode_frames(&frames, rate, 2, 24)?;
@@ -202,7 +201,6 @@ impl Sample {
         exact.then_some(back)
     }
     /// Audio for playback only. It has no encoded source and cannot be saved.
-    #[allow(dead_code)]
     pub(crate) fn transient(frames: Vec<[f32; 2]>, rate: u32) -> Arc<Self> {
         Arc::new(Self {
             top: Default::default(),
@@ -1081,6 +1079,37 @@ fn legacy(root: Value) -> Result<Project> {
         ));
     }
     Ok(p)
+}
+
+/// Both lossless writers must reproduce the same quantized PCM, including
+/// the mono fold-down. Keep this calculation independent of the encoders.
+#[cfg(test)]
+fn check_pcm(
+    frames: &[[f32; 2]],
+    rate: u32,
+    channels: u16,
+    bits: u16,
+    bytes: Vec<u8>,
+) -> Result<()> {
+    let back = Sample::decode(bytes, usize::MAX)?;
+    assert_eq!((back.rate, back.frames.len()), (rate, frames.len()));
+    let scale = (1 << (bits - 1)) as f32;
+    for (a, b) in frames.iter().zip(&back.frames) {
+        for c in 0..2 {
+            let src = if channels == 1 {
+                (a[0] + a[1]) * 0.5
+            } else {
+                a[c]
+            };
+            let expected = (src.clamp(-1., 1.) * (scale - 1.)).round();
+            assert_eq!(
+                (b[c] * scale).round(),
+                expected,
+                "rate={rate} ch={channels} bits={bits} c={c}"
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

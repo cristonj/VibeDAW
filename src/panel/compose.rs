@@ -261,10 +261,9 @@ impl Inputs {
                     ui.colored_label(
                         MINT,
                         format!(
-                            "{}  {}:{:02}{}",
+                            "{}  {}{}",
                             if self.keep { "Recording" } else { "Listening" },
-                            t.elapsed().as_secs() / 60,
-                            t.elapsed().as_secs() % 60,
+                            activity::clock(t.elapsed()),
                             if self.keep {
                                 format!(" / 0:{}", crate::studio::RECORD_SECONDS)
                             } else {

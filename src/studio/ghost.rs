@@ -24,6 +24,8 @@ const EDIT_DELAY_SECONDS: f64 = 0.02;
 /// Accepting everything offers the next bars until a clip is this long.
 const CHAIN_BARS: u32 = 16;
 
+type Prediction = anyhow::Result<Vec<Suggestion>>;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Anchor {
     Roll {
@@ -32,6 +34,10 @@ enum Anchor {
         drums: bool,
     },
     Lyric(usize, Id),
+    Song {
+        from: f32,
+        to: f32,
+    },
     /// `scope` holds one bit per track being arranged. None means the song.
     Arrange {
         beat: f32,
@@ -47,16 +53,17 @@ impl Anchor {
             Self::Roll { drums: true, .. } => 0,
             Self::Roll { .. } => 1,
             Self::Lyric(..) => 2,
-            Self::Arrange { .. } => 3,
+            Self::Arrange { .. } | Self::Song { .. } => 3,
         }
     }
 
-    fn predict(self, p: &Project, s: Selection) -> Vec<Suggestion> {
+    fn predict(self, p: &Project, s: Selection) -> Prediction {
         let candidates = match self {
             Self::Roll { beat, edited, .. } => s
                 .clip
                 .map_or_else(Vec::new, |c| suggest::notes(p, s.track, c, beat, edited)),
             Self::Lyric(i, _) => suggest::lyric(p, i),
+            Self::Song { from, to } => vec![suggest::song_from_loop(p, from, to)?],
             Self::Arrange { beat, until, scope } => suggest::sections(p, beat, until, scope),
         };
         let mut out: Vec<Suggestion> = Vec::new();
@@ -73,7 +80,7 @@ impl Anchor {
             }
             out.push(candidate);
         }
-        out
+        Ok(out)
     }
 }
 
@@ -85,7 +92,7 @@ struct Preview {
     /// the musician can preview across screens before accepting or ignoring.
     workspace: u64,
     due: f64,
-    worker: Option<mpsc::Receiver<Vec<Suggestion>>>,
+    worker: Option<mpsc::Receiver<Prediction>>,
     ideas: Vec<Suggestion>,
     index: usize,
     asked: bool,
@@ -207,7 +214,7 @@ impl Studio {
                     && self.selected_cue == i
                     && (self.capture.is_some() || self.ghost.caret && focus == Some(id))
             }
-            Anchor::Roll { .. } | Anchor::Arrange { .. } => focus.is_none(),
+            Anchor::Roll { .. } | Anchor::Arrange { .. } | Anchor::Song { .. } => focus.is_none(),
         }
     }
 
@@ -294,6 +301,10 @@ impl Studio {
         let before = self.project.clone();
         let mut next = before.clone();
         let rest = apply::accept(&mut next, &mut idea, partial);
+        if !rest && matches!(v.anchor, Anchor::Song { .. }) {
+            // Keep the loop bounds, but let playback reach the new sections.
+            next.repeat = false;
+        }
         if next.validate().is_err() || next == before {
             return;
         }
@@ -319,8 +330,18 @@ impl Studio {
 
     /// Ask for a suggestion where the musician is working right now.
     pub(super) fn suggest_now(&mut self, ctx: &Context) {
+        self.request_idea(ctx, self.working_place(ctx));
+    }
+
+    pub(crate) fn build_from_loop(&mut self, ctx: &Context) {
+        let (from, to) = self
+            .selected_range
+            .unwrap_or((self.project.loop_start, self.project.loop_end));
+        self.request_idea(ctx, Some(Anchor::Song { from, to }));
+    }
+
+    fn request_idea(&mut self, ctx: &Context, anchor: Option<Anchor>) {
         self.ghost.invalidate();
-        let anchor = self.working_place(ctx);
         if let Some(a) = anchor
             && !self.producer.studio_prefs().autocomplete[a.surface()]
         {
@@ -443,7 +464,9 @@ impl Studio {
 
     fn capture_ghost(&mut self, anchor: Anchor, accept: usize) {
         let selection = self.selection();
-        let mut ideas = anchor.predict(&self.project, selection);
+        let Ok(mut ideas) = anchor.predict(&self.project, selection) else {
+            return;
+        };
         let Some(mut idea) = (!ideas.is_empty()).then(|| ideas.remove(0)) else {
             return;
         };
@@ -583,16 +606,19 @@ impl Studio {
         }
         if let Some(rx) = &v.worker {
             match rx.try_recv() {
-                Ok(ideas) if !ideas.is_empty() => {
+                Ok(Ok(ideas)) if !ideas.is_empty() => {
                     v.ideas = ideas;
                     v.index = 0;
                     self.ghost.reveal = v.asked;
                     ctx.request_repaint()
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
-                _ => {
+                result => {
                     if v.asked {
-                        self.status = "Nothing to suggest here yet. Add a few notes first.".into();
+                        self.status = match result {
+                            Ok(Err(error)) => error.to_string(),
+                            _ => "Nothing to suggest here yet. Add a few notes first.".into(),
+                        };
                     }
                     self.ghost.preview = None
                 }

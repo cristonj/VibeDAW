@@ -90,17 +90,7 @@ impl Studio {
         studio_window(ctx, heading, &mut open, 320., |ui| {
             ui.spacing_mut().item_spacing.y = 10.;
             ui.add_space(4.);
-            let field = ui.add(input_box(
-                TextEdit::singleline(&mut naming.name)
-                    .hint_text(RichText::new("Name").color(DIM))
-                    .char_limit(60)
-                    .desired_width(302.),
-                false,
-            ));
-            if ui.memory(|m| m.focused().is_none()) && !field.lost_focus() {
-                field.request_focus();
-            }
-            let enter = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            let enter = dialogs::name_field(ui, &mut naming.name, 60);
             if let Task::Save(_, vst @ 1..) = &naming.task {
                 let plugs = if *vst == 1 {
                     "The VST 3 plug-in on this track isn’t".into()

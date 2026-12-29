@@ -115,6 +115,7 @@ commands! {
     Play, "Play or pause", "Play or pause", [Space], Transport, "start listen hear pause";
     Stop, "Stop and rewind", "Stop", [Home], Transport, "halt beginning rewind";
     Record, "Record", "Record", [R], Studio, "microphone take audio midi";
+    KeepPlayed, "Keep last performance", "Keep last performance", [Shift R], Studio, "capture played midi keyboard notes forgot record retrospective";
     LoopToggle, "Loop on or off", "Loop on or off", [C], Transport, "repeat cycle";
     Metronome, "Metronome on or off", "Metronome on or off", [K], Transport, "click beat tempo count";
     BarBack, "Back one bar", "Back one bar", [PageUp], Transport, "previous rewind playhead";
@@ -221,8 +222,8 @@ impl Command {
     fn part(self) -> usize {
         use Command::*;
         match self {
-            Play | Stop | Record | LoopToggle | Metronome | BarBack | BarOn | CueBack | CueOn
-            | Listen | Loop => 0,
+            Play | Stop | Record | KeepPlayed | LoopToggle | Metronome | BarBack | BarOn
+            | CueBack | CueOn | Listen | Loop => 0,
             Undo | Redo | AltRedo | Duplicate | Delete | Split | Find | Mute | Solo | AddTrack
             | DrawNotes | PaintNotes | EraseNotes => 1,
             Suggest | IdeaListen | IdeaBack | IdeaOn => 2,
@@ -636,6 +637,7 @@ impl Studio {
             Split => self.split_selection(),
             Find => ctx.data_mut(|d| d.insert_temp(Id::new("find-song"), true)),
             Record => self.record_now(),
+            KeepPlayed => self.keep_played(),
             LoopToggle => self.project.repeat ^= true,
             Metronome => self.metronome.on ^= true,
             BarBack | BarOn => {
@@ -755,17 +757,11 @@ mod tests {
     #[test]
     fn option_keys_type_nothing_unless_someone_is_typing() {
         let ctx = Context::default();
-        let s = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
+        let s = testkit::studio(&ctx);
         let kept = |key, modifiers| {
             let mut raw = RawInput {
                 events: vec![
-                    Event::Key {
-                        key,
-                        physical_key: None,
-                        pressed: true,
-                        repeat: false,
-                        modifiers,
-                    },
+                    testkit::key_event(key, true, modifiers),
                     Event::Text("π".into()),
                 ],
                 ..Default::default()

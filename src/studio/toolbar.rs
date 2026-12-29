@@ -41,7 +41,7 @@ pub(super) fn cap(p: &Painter, r: Rect, hit: &Response, on: bool) -> Rect {
     key_face(p, r, hit, fill, on)
 }
 
-fn icon_key(ui: &mut Ui, glyph: Icon, label: &str, selected: bool) -> Response {
+pub(super) fn icon_key(ui: &mut Ui, glyph: Icon, label: &str, selected: bool) -> Response {
     let (r, hit) = ui.allocate_exact_size(Vec2::splat(ACTION_HEIGHT), Sense::click());
     let p = ui.painter();
     let face = cap(p, r, &hit, selected);
@@ -255,7 +255,8 @@ impl Studio {
         Popup::menu(&hit).frame(glass_menu(ui)).gap(6.).show(|ui| {
             ui.set_width(248.);
             let height = (ui.ctx().screen_rect().bottom() - hit.rect.bottom() - 32.).max(140.);
-            ui.spacing_mut().item_spacing.y = if height < 580. { 1. } else { 2. };
+            // Keep every command reachable without scrolling at the minimum height.
+            ui.spacing_mut().item_spacing.y = if height < 580. { 0. } else { 2. };
             ScrollArea::vertical()
                 .max_height(height)
                 .min_scrolled_height(height)
@@ -267,6 +268,10 @@ impl Studio {
                     }
                     if action_item(ui, "Projects…", &self.key_hint(Hotkey::Projects)) {
                         self.projects.open = true;
+                        ui.close();
+                    }
+                    if action_item(ui, "Listen to playlists…", "") {
+                        self.projects.open_listening();
                         ui.close();
                     }
                     ui.separator();
@@ -328,6 +333,16 @@ impl Studio {
                         ui.set_width(238.);
                         if crate::editor::context::item(ui, "Record MIDI…", "", None) {
                             self.open_midi();
+                            ui.close();
+                        }
+                        let keys = self.key_hint(Hotkey::KeepPlayed);
+                        if crate::editor::context::item(
+                            ui,
+                            "Keep last performance",
+                            &keys,
+                            self.nothing_played(),
+                        ) {
+                            self.keep_played();
                             ui.close();
                         }
                         let on = self.metronome.on;

@@ -24,11 +24,11 @@ import {
   useAudioRecorder,
   RecordingPresets,
   requestRecordingPermissionsAsync,
-  setAudioModeAsync,
 } from "expo-audio";
 import { File, Paths } from "expo-file-system";
 import { Key, feel } from "./Hardware";
 import { usePlayback } from "./Playback";
+import { audioMode } from "./audio";
 import { wav } from "./midi/model";
 import {
   beatAt,
@@ -50,14 +50,9 @@ import { c, tabular } from "./theme";
 
 type Props = {
   song: Song;
-  time: number;
   busy: (value: boolean) => void;
-  playing: boolean;
-  toggle: () => void;
   save: (edit: SongEdit) => Promise<void>;
 };
-const playback = () =>
-  setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 function click(song: Song, time: number) {
@@ -206,19 +201,13 @@ function Send({
     </ScrollView>
   );
 }
-export default function Takes({
-  song,
-  time,
-  busy,
-  playing,
-  toggle,
-  save,
-}: Props) {
+export default function Takes({ song, busy, save }: Props) {
   const id = song.id;
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const player = useAudioPlayer(null);
   const status = useAudioPlayerStatus(player);
   const backing = usePlayback();
+  const { time } = backing;
   const [recording, mark] = useState(false),
     [pending, wait] = useState(false),
     [open, show] = useState(false),
@@ -235,8 +224,10 @@ export default function Takes({
       { start?: number; beat?: number; revision: string } | undefined
     >(undefined),
     prefix = "Vibe-" + id.replace(/[^a-zA-Z0-9_-]/g, "") + "-";
-  const live = useRef({ backing, playing, toggle, song });
-  live.current = { backing, playing, toggle, song };
+  // On its way counts too, since a press would cancel it.
+  const moving = backing.playing || backing.pending;
+  const live = useRef({ backing, moving, song });
+  live.current = { backing, moving, song };
   const audio = (take: number) =>
       new File(Paths.document, prefix + take + ".m4a"),
     notes = (take: number) => new File(Paths.document, prefix + take + ".json");
@@ -276,8 +267,8 @@ export default function Takes({
     wait(true);
     try {
       const seconds = recorder.getStatus().durationMillis / 1000;
+      live.current.backing.pause();
       await recorder.stop();
-      if (live.current.playing) live.current.toggle();
       if (!recorder.uri) throw Error("No recording available.");
       const take = Date.now();
       await new File(recorder.uri).move(audio(take));
@@ -296,7 +287,7 @@ export default function Takes({
     } catch (e) {
       Alert.alert("Couldn’t save the take", explain(e));
     } finally {
-      await playback().catch(() => {});
+      await audioMode(false).catch(() => {});
       mark(false);
       wait(false);
       busy(false);
@@ -341,12 +332,9 @@ export default function Takes({
     try {
       if (!(await requestRecordingPermissionsAsync()).granted)
         throw Error("Allow microphone access in Settings to record a take.");
-      await setAudioModeAsync({
-        allowsRecording: true,
-        playsInSilentMode: true,
-      });
+      await audioMode(true);
       await recorder.prepareToRecordAsync();
-      if (counted && !live.current.playing && !canceled()) {
+      if (counted && !live.current.moving && !canceled()) {
         clicks = click(song, time);
         clicks.play();
         wait(false);
@@ -361,7 +349,7 @@ export default function Takes({
       }
       if (canceled()) {
         busy(false);
-        await playback().catch(() => {});
+        await audioMode(false).catch(() => {});
         return;
       }
       // With nothing to play along to, the take starts at the playhead.
@@ -375,10 +363,10 @@ export default function Takes({
       recorder.record();
       active.current = true;
       mark(true);
-      if (!live.current.playing) live.current.toggle();
+      if (!live.current.moving) live.current.backing.toggle();
     } catch (e) {
       busy(false);
-      await playback().catch(() => {});
+      await audioMode(false).catch(() => {});
       Alert.alert("Couldn’t start recording", explain(e));
     } finally {
       clicks?.remove();
@@ -391,9 +379,10 @@ export default function Takes({
     send(undefined);
     show(false);
   }
-  function listen(take: Take) {
+  async function listen(take: Take) {
     if (loaded === take.id && status.playing) return player.pause();
-    if (playing) toggle();
+    backing.pause();
+    await audioMode().catch(() => {});
     if (loaded !== take.id) {
       player.replace(audio(take.id).uri);
       load(take.id);
@@ -463,160 +452,166 @@ export default function Takes({
           REC
         </Txt>
       )}
-      <Sheet open={open} close={close}>
-        {going ? (
-          <Send
-            key={going.id}
-            take={going}
-            song={song}
-            time={time}
-            save={save}
-            audio={() => audio(going.id).base64()}
-            back={() => send(undefined)}
-            sent={(track) => {
-              update({ ...going, sent: track });
-              send(undefined);
-            }}
-          />
-        ) : (
-          <>
-            <View style={s.row}>
+      {open && (
+        <Sheet open close={close}>
+          {going ? (
+            <Send
+              key={going.id}
+              take={going}
+              song={song}
+              time={time}
+              save={save}
+              audio={() => audio(going.id).base64()}
+              back={() => send(undefined)}
+              sent={(track) => {
+                update({ ...going, sent: track });
+                send(undefined);
+              }}
+            />
+          ) : (
+            <>
+              <View style={s.row}>
+                <Txt
+                  accessibilityRole="header"
+                  role="headline"
+                  weight="bold"
+                  style={s.fill}
+                >
+                  Takes
+                </Txt>
+                <Key label="Done" on={close}>
+                  <Txt>Done</Txt>
+                </Key>
+              </View>
               <Txt
-                accessibilityRole="header"
-                role="headline"
-                weight="bold"
-                style={s.fill}
+                color={c.muted}
+                role="caption"
+                style={{ marginVertical: 12 }}
               >
-                Takes
+                Kept on this iPhone until you send them. Wear headphones to keep
+                the song out of the microphone.
               </Txt>
-              <Key label="Done" on={close}>
-                <Txt>Done</Txt>
-              </Key>
-            </View>
-            <Txt color={c.muted} role="caption" style={{ marginVertical: 12 }}>
-              Kept on this iPhone until you send them. Wear headphones to keep
-              the song out of the microphone.
-            </Txt>
-            <View style={[s.row, { marginBottom: 12 }]}>
-              <Txt style={s.fill}>Count in one bar</Txt>
-              <Switch
-                accessibilityLabel="Count in one bar"
-                value={counted}
-                onValueChange={(on) => {
-                  setCounted(on);
-                  Settings.set({ vibeCountIn: on ? 1 : 0 });
-                }}
-                trackColor={{ true: c.emerald, false: c.border }}
-              />
-            </View>
-            <ScrollView style={{ maxHeight: 360 }}>
-              {!takes.length && <Txt>No takes yet.</Txt>}
-              {takes.map((take) => {
-                const title = takeName(take),
-                  on = loaded === take.id && status.playing;
-                return (
-                  <View
-                    key={take.id}
-                    style={[s.row, { gap: 4, marginBottom: 10 }]}
-                  >
-                    <Key
-                      label={(on ? "Pause " : "Play ") + title}
-                      active={on}
-                      style={{ width: 44, minHeight: 42 }}
-                      on={() => listen(take)}
-                    >
-                      {on ? <IconPause size={21} /> : <IconPlay size={21} />}
-                    </Key>
+              <View style={[s.row, { marginBottom: 12 }]}>
+                <Txt style={s.fill}>Count in one bar</Txt>
+                <Switch
+                  accessibilityLabel="Count in one bar"
+                  value={counted}
+                  onValueChange={(on) => {
+                    setCounted(on);
+                    Settings.set({ vibeCountIn: on ? 1 : 0 });
+                  }}
+                  trackColor={{ true: c.emerald, false: c.border }}
+                />
+              </View>
+              <ScrollView style={{ maxHeight: 360 }}>
+                {!takes.length && <Txt>No takes yet.</Txt>}
+                {takes.map((take) => {
+                  const title = takeName(take),
+                    on = loaded === take.id && status.playing;
+                  return (
                     <View
-                      accessible
-                      style={{
-                        flex: 1,
-                        minHeight: 44,
-                        paddingLeft: 6,
-                        justifyContent: "center",
-                      }}
+                      key={take.id}
+                      style={[s.row, { gap: 4, marginBottom: 10 }]}
                     >
-                      <Txt numberOfLines={1}>{title}</Txt>
-                      <Txt role="caption" color={c.muted} numberOfLines={1}>
-                        {take.sent
-                          ? "In the song on " + take.sent
-                          : takePlace(take, song)}
-                      </Txt>
-                    </View>
-                    {supports("takes") && (
                       <Key
-                        label={"Send " + title + " to the song"}
-                        emphasis={!take.sent}
-                        style={{ minHeight: 42 }}
-                        on={() => {
-                          player.pause();
-                          send(take.id);
+                        label={(on ? "Pause " : "Play ") + title}
+                        active={on}
+                        style={{ width: 44, minHeight: 42 }}
+                        on={() => void listen(take)}
+                      >
+                        {on ? <IconPause size={21} /> : <IconPlay size={21} />}
+                      </Key>
+                      <View
+                        accessible
+                        style={{
+                          flex: 1,
+                          minHeight: 44,
+                          paddingLeft: 6,
+                          justifyContent: "center",
                         }}
                       >
-                        <Txt role="label" weight="bold">
-                          Send
+                        <Txt numberOfLines={1}>{title}</Txt>
+                        <Txt role="caption" color={c.muted} numberOfLines={1}>
+                          {take.sent
+                            ? "In the song on " + take.sent
+                            : takePlace(take, song)}
                         </Txt>
-                      </Key>
-                    )}
-                    <IconButton
-                      icon={icons.Bookmark}
-                      label={(take.keep ? "Unmark " : "Mark ") + title}
-                      color={take.keep ? c.warning : c.muted}
-                      glyph={21}
-                      on={() => update({ ...take, keep: !take.keep })}
-                    />
-                    <Menu
-                      actions={[
-                        {
-                          id: "name",
-                          title: "Rename",
-                          icon: IconPencil,
-                          on: () => name(take),
-                        },
-                        {
-                          id: "share",
-                          title: "Share",
-                          icon: IconExternalLink,
-                          on: () =>
-                            void Share.share({ url: audio(take.id).uri }).catch(
-                              (e) => Alert.alert(explain(e)),
-                            ),
-                        },
-                        {
-                          id: "delete",
-                          title: "Delete",
-                          icon: icons.Trash,
-                          danger: true,
-                          on: () => remove(take),
-                        },
-                      ]}
-                    >
-                      {(open) => (
-                        <IconButton
-                          icon={icons.Ellipsis}
-                          label={"More for " + title}
-                          on={open}
-                        />
+                      </View>
+                      {supports("takes") && (
+                        <Key
+                          label={"Send " + title + " to the song"}
+                          emphasis={!take.sent}
+                          style={{ minHeight: 42 }}
+                          on={() => {
+                            player.pause();
+                            send(take.id);
+                          }}
+                        >
+                          <Txt role="label" weight="bold">
+                            Send
+                          </Txt>
+                        </Key>
                       )}
-                    </Menu>
-                  </View>
-                );
-              })}
-            </ScrollView>
-            {naming && (
-              <NameSheet
-                title="Name this take"
-                label="Take name"
-                value={naming.name}
-                action="Save"
-                empty
-                close={() => name(undefined)}
-                save={(text) => update({ ...naming, name: text })}
-              />
-            )}
-          </>
-        )}
-      </Sheet>
+                      <IconButton
+                        icon={icons.Bookmark}
+                        label={(take.keep ? "Unmark " : "Mark ") + title}
+                        color={take.keep ? c.warning : c.muted}
+                        glyph={21}
+                        on={() => update({ ...take, keep: !take.keep })}
+                      />
+                      <Menu
+                        actions={[
+                          {
+                            id: "name",
+                            title: "Rename",
+                            icon: IconPencil,
+                            on: () => name(take),
+                          },
+                          {
+                            id: "share",
+                            title: "Share",
+                            icon: IconExternalLink,
+                            on: () =>
+                              void Share.share({
+                                url: audio(take.id).uri,
+                              }).catch((e) => Alert.alert(explain(e))),
+                          },
+                          {
+                            id: "delete",
+                            title: "Delete",
+                            icon: icons.Trash,
+                            danger: true,
+                            on: () => remove(take),
+                          },
+                        ]}
+                      >
+                        {(open) => (
+                          <IconButton
+                            icon={icons.Ellipsis}
+                            label={"More for " + title}
+                            on={open}
+                          />
+                        )}
+                      </Menu>
+                    </View>
+                  );
+                })}
+              </ScrollView>
+              {naming && (
+                <NameSheet
+                  title="Name this take"
+                  label="Take name"
+                  value={naming.name}
+                  action="Save"
+                  empty
+                  close={() => name(undefined)}
+                  save={(text) => update({ ...naming, name: text })}
+                />
+              )}
+            </>
+          )}
+        </Sheet>
+      )}
     </>
   );
 }

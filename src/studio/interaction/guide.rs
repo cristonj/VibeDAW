@@ -101,15 +101,29 @@ fn inside(h: &mut Harness, place: Place) -> Vec<Control> {
     }
     all
 }
+type Answer = std::sync::mpsc::Receiver<Result<String, String>>;
 impl Harness {
-    /// Goes somewhere the way Producer asks, and waits for the answer.
-    fn go(&mut self, show: Value) -> Result<String, String> {
+    /// Asks to be shown something, the way Producer does.
+    fn ask(&mut self, show: Value) -> Result<Answer, String> {
         let show: places::Show = serde_json::from_value(show).unwrap();
-        let go = show
-            .resolve(&self.studio.project)
-            .map_err(|e| format!("{e:#}"))?;
+        let go = show.resolve(&self.studio.project);
+        let go = go.map_err(|e| format!("{e:#}"))?;
         let (reply, answer) = std::sync::mpsc::channel();
         self.studio.guide_ask(places::Guide::Show(go), reply);
+        Ok(answer)
+    }
+    /// Starts a tour of these steps.
+    fn tour(&mut self, steps: Value) -> Answer {
+        let plan: places::Tour =
+            serde_json::from_value(json!({"name":"Mix basics","steps":steps})).unwrap();
+        let route = Box::new(plan.resolve(&self.studio.project).unwrap());
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.studio.guide_ask(places::Guide::Tour(route), reply);
+        answer
+    }
+    /// Goes somewhere and waits for the answer.
+    fn go(&mut self, show: Value) -> Result<String, String> {
+        let answer = self.ask(show)?;
         for _ in 0..150 {
             self.tick(vec![]);
             if let Ok(said) = answer.try_recv() {
@@ -138,9 +152,7 @@ fn every_place_opens_and_the_list_of_controls_is_current() {
         found.retain(|c| c.each || !each.contains(&c.name));
         all.extend(found);
         h.studio.guide_close(&h.ctx.clone());
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
+        h.settle(3);
     }
     let now = places::write(&all);
     if std::env::var_os("VIBE_WRITE_CONTROLS").is_some() {
@@ -185,9 +197,7 @@ fn long(width: f32, height: f32, scale: f32) -> Harness {
         h.studio.project.tracks.push(t);
     }
     h.ctx.enable_accesskit();
-    for _ in 0..4 {
-        h.tick(vec![]);
-    }
+    h.settle(4);
     h
 }
 /// Turns motion off in Vibe's settings.
@@ -254,7 +264,6 @@ fn moves_reach_what_they_name_in_any_window_and_edit_nothing() {
 #[test]
 fn a_missing_thing_says_so_and_leaves_the_screen_as_it_was() {
     let mut h = long(1200., 700., 1.);
-    let dock = h.studio.dock;
     let said = h.go(json!({"place":"mixer","highlight":[{"control":"Replace","place":"find"}]}));
     assert!(
         said.is_err() || !h.studio.guide_lit().is_empty(),
@@ -263,16 +272,13 @@ fn a_missing_thing_says_so_and_leaves_the_screen_as_it_was() {
     let bad = serde_json::from_value::<places::Show>(json!({"highlight":["Flux capacitor"]}));
     assert!(bad.unwrap().resolve(&h.studio.project).is_err());
     h.go(json!({"track":0,"place":"arrangement"})).unwrap();
-    let _ = dock;
 }
 #[test]
 fn back_returns_to_where_someone_was() {
     let mut h = long(1440., 900., 1.);
     h.studio.dock = Dock::Editor;
     h.studio.select(1, Some(0));
-    for _ in 0..4 {
-        h.tick(vec![]);
-    }
+    h.settle(4);
     let s = &h.studio;
     let was = (
         s.dock,
@@ -284,13 +290,9 @@ fn back_returns_to_where_someone_was() {
     );
     h.go(json!({"place":"mixer","track":"Layer 11"})).unwrap();
     assert!(h.studio.dock == Dock::Mixer && h.studio.track != 1);
-    for _ in 0..4 {
-        h.tick(vec![]);
-    }
+    h.settle(4);
     h.click("Back");
-    for _ in 0..90 {
-        h.tick(vec![]);
-    }
+    h.pass(1.5);
     let s = &h.studio;
     assert!((s.dock, s.track, s.clip, s.library.open) == (was.0, was.1, was.2, was.5));
     assert!((s.zoom - was.3).abs() < 1e-3 && (s.lane.offset - was.4).abs() < 1.5);
@@ -298,45 +300,26 @@ fn back_returns_to_where_someone_was() {
 #[test]
 fn a_hand_on_the_wheel_stops_a_move() {
     let mut h = long(1200., 760., 1.);
-    let show: places::Show = serde_json::from_value(json!({"track":"Layer 13","clip":0})).unwrap();
-    let go = show.resolve(&h.studio.project).unwrap();
-    let (reply, _answer) = std::sync::mpsc::channel();
-    h.studio.guide_ask(places::Guide::Show(go), reply);
-    for _ in 0..4 {
-        h.tick(vec![]);
-    }
+    let _answer = h.ask(json!({"track":"Layer 13","clip":0})).unwrap();
+    h.settle(4);
     assert!(h.studio.guide_glides());
     let at = h.studio.lane.offset;
     h.tick(vec![
         Event::PointerMoved(pos2(700., 250.)),
-        Event::MouseWheel {
-            unit: MouseWheelUnit::Point,
-            delta: vec2(0., -1.),
-            modifiers: Modifiers::NONE,
-        },
+        wheel(-1., Modifiers::NONE),
     ]);
     assert!(!h.studio.guide_glides());
     let now = h.studio.lane.offset;
-    for _ in 0..30 {
-        h.tick(vec![]);
-    }
+    h.settle(30);
     assert!((h.studio.lane.offset - now).abs() < 2., "{at} {now}");
-}
-fn tour(steps: Value) -> places::Tour {
-    serde_json::from_value(json!({"name":"Mix basics","steps":steps})).unwrap()
 }
 #[test]
 fn someone_who_is_working_is_asked_first() {
     let mut h = long(1200., 760., 1.);
     let ask = |h: &mut Harness| {
-        let show: places::Show = serde_json::from_value(json!({"place":"mixer"})).unwrap();
-        let go = show.resolve(&h.studio.project).unwrap();
-        let (reply, answer) = std::sync::mpsc::channel();
         h.key(Key::ArrowRight);
-        h.studio.guide_ask(places::Guide::Show(go), reply);
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
+        let answer = h.ask(json!({"place":"mixer"})).unwrap();
+        h.settle(3);
         answer
     };
     h.studio.dock = Dock::Editor;
@@ -358,22 +341,13 @@ fn someone_who_is_working_is_asked_first() {
 
     let answer = ask(&mut h);
     h.click("Show me");
-    for _ in 0..30 {
-        h.tick(vec![]);
-    }
+    h.settle(30);
     assert!(answer.try_recv().unwrap().is_ok() && h.studio.dock == Dock::Mixer);
 }
 #[test]
 fn whoever_asks_to_be_shown_is_shown_at_once() {
     let mut h = long(1200., 760., 1.);
-    let show = json!({"place":"mixer","asked":true});
-    let show: places::Show = serde_json::from_value(show).unwrap();
-    let go = show.resolve(&h.studio.project).unwrap();
-    let ask = |h: &mut Harness| {
-        let (reply, answer) = std::sync::mpsc::channel();
-        h.studio.guide_ask(places::Guide::Show(go.clone()), reply);
-        answer
-    };
+    let ask = |h: &mut Harness| h.ask(json!({"place":"mixer","asked":true})).unwrap();
     // Moving about while Producer writes is not a reason to ask again.
     h.studio.dock = Dock::Editor;
     h.key(Key::ArrowRight);
@@ -387,22 +361,12 @@ fn whoever_asks_to_be_shown_is_shown_at_once() {
     // A drag is finished first.
     h.studio.dock = Dock::Editor;
     let at = pos2(700., 250.);
-    let button = |pressed| Event::PointerButton {
-        pos: at,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
-    h.tick(vec![Event::PointerMoved(at), button(true)]);
+    h.tick(vec![Event::PointerMoved(at), left(at, true)]);
     let answer = ask(&mut h);
-    for _ in 0..10 {
-        h.tick(vec![]);
-    }
+    h.settle(10);
     assert!(answer.try_recv().is_err() && h.studio.dock == Dock::Editor);
-    h.tick(vec![button(false)]);
-    for _ in 0..30 {
-        h.tick(vec![]);
-    }
+    h.tick(vec![left(at, false)]);
+    h.settle(30);
     assert!(answer.try_recv().unwrap().is_ok() && h.studio.dock == Dock::Mixer);
 }
 #[test]
@@ -428,13 +392,10 @@ fn what_the_instructions_show_is_there_to_point_at() {
 #[test]
 fn an_unanswered_question_soon_lets_producer_go_on_in_words() {
     let mut h = long(1200., 760., 1.);
-    let show: places::Show = serde_json::from_value(json!({"place":"mixer"})).unwrap();
-    let go = show.resolve(&h.studio.project).unwrap();
-    let (reply, answer) = std::sync::mpsc::channel();
     h.key(Key::ArrowRight);
     let time = |h: &Harness| h.ctx.input(|i| i.time);
     let from = time(&h);
-    h.studio.guide_ask(places::Guide::Show(go), reply);
+    let answer = h.ask(json!({"place":"mixer"})).unwrap();
     let said = loop {
         h.tick(vec![]);
         if let Ok(said) = answer.try_recv() {
@@ -448,7 +409,7 @@ fn an_unanswered_question_soon_lets_producer_go_on_in_words() {
 #[test]
 fn a_tour_moves_on_when_someone_does_what_it_says() {
     let mut h = long(1440., 900., 1.);
-    let plan = tour(json!([
+    let answer = h.tour(json!([
         {"text":"Look here","show":{"place":"arrangement"}},
         {"text":"Open the mixer","show":{"place":"piano_roll","highlight":["Mixer"]},"done":{"open":"mixer"}},
         {"text":"Mute it","show":{"place":"mixer","highlight":[{"control":"Mute","track":0}]},"done":"use"},
@@ -457,15 +418,7 @@ fn a_tour_moves_on_when_someone_does_what_it_says() {
          "edits":[{"op":"mix","track":0,"volume_db":-9}]},
         {"text":"That is all","show":{"highlight":["Undo"]}}
     ]));
-    let route = plan.resolve(&h.studio.project).unwrap();
-    let (reply, answer) = std::sync::mpsc::channel();
-    h.studio
-        .guide_ask(places::Guide::Tour(Box::new(route)), reply);
-    let rest = |h: &mut Harness| {
-        for _ in 0..80 {
-            h.tick(vec![]);
-        }
-    };
+    let rest = |h: &mut Harness| h.pass(1.3);
     rest(&mut h);
     assert!(answer.try_recv().unwrap().unwrap().contains("6 steps"));
     assert_eq!(h.studio.guide_step(), Some(1));
@@ -514,17 +467,11 @@ fn a_tour_moves_on_when_someone_does_what_it_says() {
 fn a_tour_can_be_left_at_any_step() {
     for leave in ["Skip tour", "esc", "x"] {
         let mut h = long(1200., 760., 1.);
-        let plan = tour(json!([
+        let _answer = h.tour(json!([
             {"text":"Look here","show":{"place":"mixer"}},
             {"text":"And here","show":{"highlight":["Tempo"]}}
         ]));
-        let route = plan.resolve(&h.studio.project).unwrap();
-        let (reply, _answer) = std::sync::mpsc::channel();
-        h.studio
-            .guide_ask(places::Guide::Tour(Box::new(route)), reply);
-        for _ in 0..60 {
-            h.tick(vec![]);
-        }
+        h.pass(1.);
         assert_eq!(h.studio.guide_step(), Some(1));
         match leave {
             "esc" => h.key(Key::Escape),
@@ -547,9 +494,7 @@ fn the_welcome_starts_the_tour_or_gets_out_of_the_way() {
         let mut h = Harness::new(width, scale);
         h.size.y = height;
         h.studio.guide.welcome = true;
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
+        h.settle(3);
         h.click("Skip");
         assert!(!h.studio.guide.welcome && h.studio.guide_step().is_none());
         assert!(h.studio.producer.studio_prefs().toured);
@@ -568,9 +513,7 @@ fn the_welcome_starts_the_tour_or_gets_out_of_the_way() {
         while let Some(step) = h.studio.guide_step() {
             steps += 1;
             assert_eq!(step, steps);
-            for _ in 0..110 {
-                h.tick(vec![]);
-            }
+            h.pass(1.8);
             let (lit, card) = (h.studio.guide_lit(), h.studio.guide_card());
             assert!(!lit.is_empty(), "{width} step {step}");
             assert!(screen.contains_rect(card), "{width} step {step}: {card:?}");
@@ -579,9 +522,7 @@ fn the_welcome_starts_the_tour_or_gets_out_of_the_way() {
             }
             let last = steps == h.studio.guide_steps();
             h.click(if last { "Done" } else { "Next" });
-            for _ in 0..3 {
-                h.tick(vec![]);
-            }
+            h.settle(3);
             assert!(steps < 20);
         }
         assert!(steps >= 8);
@@ -596,18 +537,10 @@ fn guidance_rests_when_nothing_moves() {
         out.viewport_output[&ViewportId::ROOT].repaint_delay
     };
     h.go(json!({"place":"mixer","track":"Layer 3"})).unwrap();
-    for _ in 0..180 {
-        h.tick(vec![]);
-    }
+    h.pass(3.);
     assert!(wait(&mut h) > Duration::from_millis(10), "a highlight");
-    let plan = tour(json!([{"text":"Look","show":{"place":"mixer","highlight":["Mixer"]}}]));
-    let route = plan.resolve(&h.studio.project).unwrap();
-    let (reply, _answer) = std::sync::mpsc::channel();
-    h.studio
-        .guide_ask(places::Guide::Tour(Box::new(route)), reply);
-    for _ in 0..240 {
-        h.tick(vec![]);
-    }
+    let _answer = h.tour(json!([{"text":"Look","show":{"place":"mixer","highlight":["Mixer"]}}]));
+    h.pass(4.);
     assert_eq!(h.studio.guide_step(), Some(1));
     assert!(wait(&mut h) > Duration::from_millis(10), "a tour");
 }
@@ -615,13 +548,8 @@ fn guidance_rests_when_nothing_moves() {
 fn with_less_motion_everything_is_simply_there() {
     let mut h = long(1200., 760., 1.);
     calm(&mut h);
-    let show: places::Show = serde_json::from_value(json!({"track":"Layer 12","clip":0})).unwrap();
-    let go = show.resolve(&h.studio.project).unwrap();
-    let (reply, answer) = std::sync::mpsc::channel();
-    h.studio.guide_ask(places::Guide::Show(go), reply);
-    for _ in 0..12 {
-        h.tick(vec![]);
-    }
+    let answer = h.ask(json!({"track":"Layer 12","clip":0})).unwrap();
+    h.settle(12);
     assert!(answer.try_recv().unwrap().is_ok());
     assert!(!h.studio.guide_lit().is_empty() && !h.studio.guide_glides());
 }
@@ -630,18 +558,16 @@ fn skip_lines_up_with_the_words_and_has_room_in_its_hover_face() {
     let mut h = Harness::new(1200., 1.);
     let ctx = h.ctx.clone();
     h.studio.look_around(&ctx);
-    for _ in 0..90 {
-        h.tick(vec![]);
-    }
+    h.pass(1.5);
     let out = h.tick(vec![]);
-    let skip = Harness::ink(&out, "Skip tour");
+    let skip = out.ink("Skip tour");
     let bar = h.studio.guide_card().left() + 14.;
     assert!((skip.left() - bar).abs() < 2., "{skip:?} {bar}");
     for _ in 0..3 {
-        h.tick(vec![Event::PointerMoved(skip.center())]);
+        h.hover(skip.center());
     }
     let out = h.tick(vec![]);
-    let skip = Harness::ink(&out, "Skip tour");
+    let skip = out.ink("Skip tour");
     let face = out.shapes.iter().filter_map(|s| match &s.shape {
         Shape::Rect(r) if r.rect.contains_rect(skip) && r.rect.height() < 40. => Some(r.rect),
         _ => None,

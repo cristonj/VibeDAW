@@ -11,10 +11,11 @@ const READING: f32 = 58.;
 pub(crate) const FAVORITES: usize = 8;
 const PRESETS: [f32; 5] = [0., -3., -6., -12., -18.];
 
-/// What the speaker key does. Only the speakers know, never the song.
+/// What the speaker monitor does. Only the speakers know, never the song.
 #[derive(Default)]
 pub(crate) struct Speakers {
     pub muted: bool,
+    pub mono: bool,
 }
 
 fn decibels(db: f32) -> String {
@@ -121,6 +122,7 @@ impl Studio {
     /// Turns the speakers off and on without changing the song.
     fn speaker_key(&mut self, ui: &mut Ui, key: Rect, volume: f32) {
         let muted = self.speakers.muted;
+        let mono = self.speakers.mono;
         let hit = ui
             .interact(key, ui.id().with("speakers"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
@@ -136,17 +138,41 @@ impl Studio {
             DIM
         };
         speaker(ui.painter(), face.center(), volume, ink, muted);
+        if mono {
+            ui.painter()
+                .circle_filled(face.right_top() + vec2(-3.5, 4.5), 2.5, AMBER);
+        }
         hit.widget_info(|| {
-            WidgetInfo::selected(WidgetType::Button, ui.is_enabled(), muted, "Mute speakers")
+            WidgetInfo::selected(
+                WidgetType::Button,
+                ui.is_enabled(),
+                muted,
+                if mono {
+                    "Mute speakers · Mono monitor on"
+                } else {
+                    "Mute speakers"
+                },
+            )
         });
-        let tip = if muted {
-            "Muted · Click to hear Vibe again"
-        } else {
-            "Mute · Only what you hear, not the song or its exports"
+        let tip = match (muted, mono) {
+            (true, true) => {
+                "Muted · Mono monitor on · Click to hear Vibe again\nRight-click to switch back to stereo"
+            }
+            (true, false) => "Muted · Click to hear Vibe again\nRight-click for mono monitor",
+            (false, true) => {
+                "Mono monitor on · Click to mute speakers\nRight-click to switch back to stereo"
+            }
+            (false, false) => {
+                "Mute · Only what you hear, not the song or its exports\nRight-click for mono monitor"
+            }
         };
-        if hit.on_hover_text(tip).clicked() {
+        let hit = hit.on_hover_text(tip);
+        if hit.clicked() {
             self.speakers.muted = !muted;
             audio::mute(!muted);
+        } else if hit.secondary_clicked() {
+            self.speakers.mono = !mono;
+            audio::mono(!mono);
         }
     }
 
@@ -214,10 +240,27 @@ impl Studio {
                 } else {
                     crate::skin::label(ui, "Changes the song and its exports.");
                 }
+                ui.separator();
+                ui.horizontal(|ui| {
+                    ui.label("Monitor");
+                    for (mono, name) in [(false, "Stereo"), (true, "Mono")] {
+                        if tab(ui, name, self.speakers.mono == mono).clicked() {
+                            self.speakers.mono = mono;
+                            audio::mono(mono);
+                        }
+                    }
+                })
+                .response
+                .grouped("Monitor");
+                crate::skin::label(ui, "Only what you hear, never saved or exported.");
             });
         self.producer.set_studio_prefs(prefs.sanitized());
         if !open {
-            hit.on_hover_text("Exact volume, presets and favorites");
+            hit.on_hover_text(if self.speakers.mono {
+                "Exact volume, presets, favorites and mono monitor (on)"
+            } else {
+                "Exact volume, presets, favorites and mono monitor"
+            });
         }
     }
 }
@@ -300,4 +343,67 @@ fn volume_options(ui: &mut Ui, db: &mut f32, kept: &mut Vec<f32>) {
     };
     row(ui, "Presets", &PRESETS);
     row(ui, "Favorites", kept);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use testkit::*;
+
+    #[test]
+    fn mono_monitor_toggles_from_volume_menu_without_altering_song_or_exports() {
+        let ctx = Context::default();
+        let mut s = studio(&ctx);
+        s.show_producer = false;
+        let tick = |s: &mut Studio, events| run(s, &ctx, window(vec2(1440., 900.), 1., events));
+        let mut out = tick(&mut s, vec![]);
+        for _ in 0..2 {
+            out = tick(&mut s, vec![]);
+        }
+        let song = s.project.clone();
+        let stereo_before = audio::render_range(&s.project, 0., 2., None, true, &|| false).unwrap();
+
+        // Right-clicking the speaker icon toggles mono directly without touching the song.
+        let speaker = pos2(out.ink("Save").left() - 208., 24.);
+        for pressed in [true, false] {
+            out = tick(
+                &mut s,
+                vec![
+                    Event::PointerMoved(speaker),
+                    mouse(speaker, PointerButton::Secondary, pressed, Modifiers::NONE),
+                ],
+            );
+        }
+        assert!(s.speakers.mono);
+        assert_eq!(s.project, song);
+
+        // Open the speaker/volume menu right of the slider and switch Monitor back and forth.
+        let reading = pos2(out.ink("Save").left() - 58., 24.);
+        for events in click(reading) {
+            tick(&mut s, events);
+        }
+        out = tick(&mut s, vec![]);
+        for events in click(out.ink("Stereo").center()) {
+            tick(&mut s, events);
+        }
+        out = tick(&mut s, vec![]);
+        assert!(!s.speakers.mono);
+
+        for events in click(out.ink("Mono").center()) {
+            tick(&mut s, events);
+        }
+        out = tick(&mut s, vec![]);
+        assert!(s.speakers.mono);
+        assert_eq!(s.project, song);
+        assert!(!s.history.can_undo());
+        // Offline renders and exports remain bit-exact stereo while mono monitoring is on.
+        let stereo_during = audio::render_range(&s.project, 0., 2., None, true, &|| false).unwrap();
+        assert_eq!(stereo_during, stereo_before);
+
+        for events in click(out.ink("Stereo").center()) {
+            tick(&mut s, events);
+        }
+        tick(&mut s, vec![]);
+        assert!(!s.speakers.mono);
+    }
 }

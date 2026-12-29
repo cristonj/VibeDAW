@@ -408,27 +408,16 @@ fn every_edge_resizes_and_the_buttons_keep_their_clicks() {
 fn a_press_on_an_edge_never_reaches_the_button_under_it() {
     let press = |y: f32| {
         let ctx = Context::default();
-        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(400., 300.));
         let pos = pos2(200., y);
-        let button = |pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
         let (mut clicked, mut resized) = (false, false);
         for events in [
             vec![Event::PointerMoved(pos)],
             vec![],
-            vec![button(true)],
-            vec![button(false)],
+            vec![testkit::left(pos, true)],
+            vec![testkit::left(pos, false)],
             vec![],
         ] {
-            let mut raw = RawInput {
-                screen_rect: Some(bounds),
-                events,
-                ..Default::default()
-            };
+            let mut raw = testkit::window(vec2(400., 300.), 1., events);
             grab_edges(&ctx, &mut raw);
             let out = ctx.run(raw, |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
@@ -456,11 +445,7 @@ fn moving_the_window_ends_with_the_button_up() {
         let ctx = Context::default();
         let mut hovered = false;
         let mut frame = |events: Vec<Event>, take: bool| {
-            let mut raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400., 300.))),
-                events,
-                ..Default::default()
-            };
+            let mut raw = testkit::window(vec2(400., 300.), 1., events);
             if release {
                 let_go(&ctx, &mut raw);
             }
@@ -479,13 +464,7 @@ fn moving_the_window_ends_with_the_button_up() {
         let (bar, key) = (pos2(20., 20.), pos2(120., 120.));
         frame(vec![], false);
         frame(vec![Event::PointerMoved(bar)], false);
-        let press = Event::PointerButton {
-            pos: bar,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::NONE,
-        };
-        frame(vec![press], false);
+        frame(vec![testkit::left(bar, true)], false);
         // The window follows the pointer now, and nothing says when that ends.
         frame(vec![Event::PointerMoved(bar + vec2(30., 0.))], true);
         frame(vec![Event::PointerGone], false);

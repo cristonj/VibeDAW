@@ -4,12 +4,12 @@ use crate::{editor::Snap, model::Control};
 use std::{collections::BTreeMap, time::Instant};
 
 #[derive(Default)]
-struct Performance {
+pub(super) struct Performance {
     /// The sounding note of each channel and key, with the beat it was really played.
     held: BTreeMap<(u8, u8), (usize, f32)>,
     /// The latest note of each channel and key.
     last: BTreeMap<(u8, u8), usize>,
-    notes: Vec<Note>,
+    pub(super) notes: Vec<Note>,
     controls: Vec<ControlPoint>,
 }
 impl Performance {
@@ -40,12 +40,12 @@ impl Performance {
                 .push(Note::new(key.1, start, MIN_NOTE_BEATS, velocity));
         }
     }
-    fn finish(&mut self, b: f32) {
+    pub(super) fn finish(&mut self, b: f32) {
         while let Some(&key) = self.held.keys().next() {
             self.release(key, b);
         }
     }
-    fn feed(&mut self, bytes: &[u8], beat: f32, grid: Option<f32>) {
+    pub(super) fn feed(&mut self, bytes: &[u8], beat: f32, grid: Option<f32>) {
         let &[status, a, ref rest @ ..] = bytes else {
             return;
         };
@@ -95,7 +95,13 @@ impl Performance {
             });
         }
     }
-    fn commit(mut self, track: &mut Track, start: f32, end: f32, replace: bool) -> Option<usize> {
+    pub(super) fn commit(
+        mut self,
+        track: &mut Track,
+        start: f32,
+        end: f32,
+        replace: bool,
+    ) -> Option<usize> {
         self.finish(end - start);
         self.notes.retain(|n| start + n.start < MAX_BEATS);
         if self.notes.is_empty() && self.controls.is_empty() {
@@ -698,13 +704,7 @@ fn letter_keys_shift_octave_and_velocity() {
     let mut press = |key, pressed| {
         let input = RawInput {
             focused: true,
-            events: vec![Event::Key {
-                key,
-                physical_key: None,
-                pressed,
-                repeat: false,
-                modifiers: Modifiers::NONE,
-            }],
+            events: vec![testkit::key_event(key, pressed, Modifiers::NONE)],
             ..Default::default()
         };
         let mut out = vec![];

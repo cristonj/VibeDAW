@@ -158,12 +158,14 @@ pub(super) fn turn(
     }
     if let Some(effort) = expected.and_then(|c| c.effort.as_deref()) {
         s.rpc.stage("Applying reasoning level");
-        choose(&mut s.rpc, &mut s.catalog, &s.id, "thought_level", effort)
-            .context("Selected reasoning effort is unavailable. Reconnect to refresh the list.")?;
-        ensure!(
-            current_model(&s.catalog) == model,
-            "The active Gemini model changed. Reconnect before sending your project."
-        );
+        acp::apply_effort(
+            &mut s.rpc,
+            &mut s.catalog,
+            &s.id,
+            model,
+            effort,
+            "The active Gemini model changed. Reconnect before sending your project.",
+        )?;
     }
     acp::prompt(s, r, options, hears)
 }

@@ -14,7 +14,6 @@ pub struct Change {
     pub old: V,
     pub new: V,
 }
-#[allow(dead_code)]
 impl Diff {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
@@ -29,11 +28,9 @@ impl Diff {
         }
         s
     }
+    #[cfg(test)]
     pub fn lines(&self) -> Vec<String> {
         self.0.iter().map(|c| c.label.clone()).collect()
-    }
-    pub fn json(&self) -> V {
-        json!(self)
     }
 }
 #[derive(Default, Clone, Serialize)]
@@ -544,7 +541,6 @@ pub fn since(old: &Project, new: &Project) -> String {
 pub fn combine(base: &Project, ours: &Project, theirs: &Project) -> (Project, Report) {
     apply(base, ours, theirs, None)
 }
-#[allow(dead_code)]
 pub fn land(base: &Project, proposal: &Project, current: &Project) -> (Project, Report) {
     combine(base, current, proposal)
 }

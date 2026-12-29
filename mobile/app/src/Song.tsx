@@ -20,6 +20,7 @@ import {
 } from "react-native";
 import { useFocusEffect } from "@react-navigation/native";
 import { usePlayback } from "./Playback";
+import * as drafts from "./savedDrafts";
 import { call, cachedSong, diskSong, remember } from "./connect";
 import {
   refreshedSong,
@@ -50,7 +51,7 @@ import {
   type MixPatch,
   type Pending,
 } from "./mixQueue";
-import { musicalPosition } from "./motion";
+import { clock, musicalPosition } from "./motion";
 import { createSignal, Monitor } from "./Signal";
 import { headerMark } from "./Brand";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -68,9 +69,6 @@ import {
 import Lyrics from "./Lyrics";
 import Midi from "./Midi";
 const transport = { width: 35, minHeight: 36, paddingHorizontal: 0 };
-function clock(n: number) {
-  return Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
-}
 const tabIcons = {
   Arrange: icons.PanelLeft,
   Mixer: icons.SlidersHorizontal,
@@ -164,9 +162,15 @@ function Studio({
     setLoop: repeat,
     bind,
   } = playback;
+  const { startTime, revision } = route.params;
   useEffect(() => {
-    bind(song, verified);
-  }, [bind, song, verified]);
+    // Wait for the live revision before opening a saved mix at a timestamp.
+    if (startTime != null && !verified) return;
+    const changed = startTime != null && revision !== song.revision;
+    bind(song, verified, changed ? 0 : startTime);
+    if (changed) tell("The song changed. Opened at the start.");
+    if (startTime != null) navigation.setParams({ startTime: undefined });
+  }, [bind, song, verified, startTime, revision, navigation]);
   const [editor, edit] = useState<{
     track: number | null;
     clip: number | null;
@@ -306,7 +310,7 @@ function Studio({
           tone={playing ? c.primary : undefined}
           style={{ width: 40, minHeight: 40, paddingHorizontal: 0 }}
           on={toggle}
-          disabled={!playable || !verified}
+          disabled={!playing && !pending && (!playable || !verified)}
         >
           {pending ? (
             <ActivityIndicator color={c.onPrimary} />
@@ -477,7 +481,7 @@ function Studio({
             ]}
           >
             {Platform.OS === "ios" && verified && (
-              <Takes {...{ song, time, playing, toggle, save }} busy={lock} />
+              <Takes {...{ song, save }} busy={lock} />
             )}
             {!recording &&
               (
@@ -741,7 +745,7 @@ const Threads = React.memo(function Threads({
           compact
           light
           icon={icons.MessageSquarePlus}
-          label="New thread"
+          label={drafts.read(id, null) ? "Continue draft" : "New thread"}
           on={() => open()}
         />
       </Section>

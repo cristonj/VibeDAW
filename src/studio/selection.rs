@@ -193,21 +193,15 @@ impl Studio {
 #[test]
 fn selecting_a_short_imported_note_never_changes_it_or_records_undo() {
     let ctx = Context::default();
-    let mut studio = Studio::new(&eframe::CreationContext::_new_kittest(ctx.clone()));
-    let mut frame = eframe::Frame::_new_kittest();
+    let mut studio = testkit::studio(&ctx);
     studio.project.tracks[0].clips[0].notes[0].duration = 0.005;
     let before = studio.project.clone();
     studio.baseline = Some(before.clone());
     studio.dock = Dock::Editor;
     studio.note = Some(0);
     for _ in 0..3 {
-        let _ = ctx.run(
-            RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000., 680.))),
-                ..Default::default()
-            },
-            |ctx| eframe::App::update(&mut studio, ctx, &mut frame),
-        );
+        let raw = testkit::window(vec2(1000., 680.), 1., vec![]);
+        testkit::run(&mut studio, &ctx, raw);
     }
     assert!(studio.project == before);
     assert!(!studio.history.can_undo());

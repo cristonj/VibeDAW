@@ -57,7 +57,13 @@ fn splice(
     for (n, &i) in v.iter().enumerate() {
         let mut out = vec![];
         let t = &p.tracks[i];
-        let mut automation = t.automation.clone();
+        let automation = splice_lanes(
+            t,
+            a,
+            b,
+            width,
+            src.map(|s| (s, &s.song.tracks[s.tracks[n]].automation)),
+        );
         for c in &t.clips {
             for mut x in clips::parts(p, c, &[a, b])? {
                 if let Some(start) = map(x.start) {
@@ -66,7 +72,6 @@ fn splice(
                 }
             }
         }
-        ripple(&mut automation, map);
         if let Some(s) = src {
             let from = &s.song.tracks[s.tracks[n]];
             for c in &from.clips {
@@ -96,19 +101,26 @@ fn splice(
                     out.push(x)
                 }
             }
-            place(&mut automation, &from.automation, s.a..s.b, a);
         }
         out.sort_by(|x, y| x.start.total_cmp(&y.start));
         p.tracks[i].clips = out.into();
         p.tracks[i].automation = automation;
     }
     if v.len() == p.tracks.len() {
-        ripple(&mut p.master_automation, map);
+        p.master_automation = splice_lanes(
+            &p.master_track(),
+            a,
+            b,
+            width,
+            src.map(|s| (s, &s.song.master_automation)),
+        );
+        let mut tempo = vec![];
+        tempo_part(&mut tempo, p.bpm, p, 0., a, 0.);
         if let Some(s) = src {
-            let from = &s.song.master_automation;
-            place(&mut p.master_automation, from, s.a..s.b, a);
+            tempo_part(&mut tempo, p.bpm, &s.song, s.a, s.b, a);
         }
-        let resume_bpm = p.clock().bpm_at(b.into()) as f32;
+        tempo_part(&mut tempo, p.bpm, p, b, f32::INFINITY, a + width);
+        p.tempo = tempo.into();
         let resume_key = p.key_at(b).to_owned();
         let before = p.meter.signature_at(a);
         let after = p.meter.signature_at(b);
@@ -152,19 +164,13 @@ fn splice(
         }
         timeline!(cues, start, |c: &mut Cue| c.id = ObjectId::new());
         timeline!(keys, beat, |_: &mut KeyChange| {});
-        timeline!(tempo, beat, |_: &mut TempoChange| {});
         // A section can start halfway through a key or tempo region. Carry
         // that state across the splice as well as the explicit changes.
         if let Some(s) = src {
-            restore_state(
-                p,
-                a,
-                s.song.clock().bpm_at(s.a.into()) as f32,
-                s.song.key_at(s.a),
-            );
+            restore_key(p, a, s.song.key_at(s.a));
         }
         if a + width < MAX_BEATS && (src.is_some() || b > a) {
-            restore_state(p, a + width, resume_bpm, &resume_key);
+            restore_key(p, a + width, &resume_key);
         }
         if let Some(s) = src {
             meters.extend(
@@ -189,20 +195,7 @@ fn splice(
     }
     done(p, "Edited section", a)
 }
-fn restore_state(p: &mut Project, at: f32, bpm: f32, key: &str) {
-    if !p.tempo.iter().any(|x| x.beat == at)
-        && (p.clock().bpm_at(at.into()) as f32 - bpm).abs() > 0.0001
-    {
-        let i = p.tempo.partition_point(|x| x.beat < at);
-        p.tempo.insert(
-            i,
-            TempoChange {
-                beat: at,
-                bpm,
-                ramp: false,
-            },
-        );
-    }
+fn restore_key(p: &mut Project, at: f32, key: &str) {
     if p.key_at(at) != key && !p.keys.iter().any(|x| x.beat == at) {
         let i = p.keys.partition_point(|x| x.beat < at);
         p.keys.insert(
@@ -279,6 +272,178 @@ pub fn ripple_bars(p: &mut Project, bar: u32, count: i32) -> Result<String> {
     }
 }
 
+/// A tempo marker's ramp belongs to the interval *before* it. Close a
+/// crossing ramp on the left and pin its new origin on the right.
+fn tempo_part(out: &mut Vec<TempoChange>, opening: f32, p: &Project, from: f32, to: f32, at: f32) {
+    if from >= to {
+        return;
+    }
+    let clock = p.clock();
+    let bpm = clock.bpm_at(from.into()) as f32;
+    let first = p.tempo.partition_point(|t| t.beat <= from);
+    let next = &p.tempo[first..];
+    let (last, current) = out.last().map_or((0., opening), |t| (t.beat, t.bpm));
+    let marked = first > 0 && p.tempo[first - 1].beat == from;
+    let mut push = |change: TempoChange| {
+        // A jump straight out of a ramp needs two distinct positions. Moving
+        // the same seam later can round both positions to one beat again.
+        if let Some(prev) = out.last_mut()
+            && prev.beat == change.beat
+        {
+            prev.beat = change.beat.next_down();
+            if out.len() >= 2 && out[out.len() - 2].beat >= change.beat.next_down() {
+                out.pop();
+            }
+        }
+        out.push(change);
+    };
+    if current != bpm || (last != at && (marked || next.first().is_some_and(|t| t.ramp))) {
+        push(TempoChange {
+            beat: at,
+            bpm,
+            ramp: false,
+        });
+    }
+    for &t in next {
+        if t.beat >= to {
+            if t.ramp {
+                push(TempoChange {
+                    beat: at + (to - from),
+                    bpm: clock.bpm_at(to.into()) as f32,
+                    ramp: true,
+                });
+            }
+            break;
+        }
+        push(TempoChange {
+            beat: at + (t.beat - from),
+            ..t
+        });
+    }
+}
+
+/// Splice envelopes, including portions of curves with no written points.
+/// An empty insertion holds the left edge until the old envelope resumes.
+fn splice_lanes(
+    track: &Track,
+    a: f32,
+    b: f32,
+    width: f32,
+    src: Option<(&Section, &Automation)>,
+) -> Automation {
+    let mut result = track.automation.clone();
+    if let Some((_, lanes)) = src {
+        for l in lanes.lanes() {
+            if result.lane(l.target).is_none() {
+                let new = result.lane_mut(l.target);
+                new.bypass = l.bypass;
+                new.points
+                    .push(AutomationPoint::new(0., l.target.base(track)));
+            }
+        }
+    }
+    let targets: Vec<_> = result.lanes().map(|l| l.target).collect();
+    for target in targets {
+        let lane = result.lane_mut(target);
+        let source = src.and_then(|(s, lanes)| lanes.lane(target).map(|l| (s, l)));
+        if source.is_none() {
+            if lane.points.last().is_some_and(|q| q.beat < a) {
+                continue;
+            }
+            if lane.points[0].beat >= b {
+                let first = lane.points[0].beat;
+                let mut points = vec![];
+                lane_part(
+                    &mut points,
+                    lane,
+                    first,
+                    f32::INFINITY,
+                    a + width + (first - b),
+                );
+                lane.points = points.into();
+                continue;
+            }
+        }
+        let mut points = Vec::new();
+        lane_part(&mut points, lane, 0., a, 0.);
+        if let Some((s, from)) = source {
+            lane_part(&mut points, from, s.a, s.b, a);
+        }
+        lane_part(&mut points, lane, b, f32::INFINITY, a + width);
+        lane.points = points.into();
+    }
+    result
+}
+
+fn lane_part(out: &mut Vec<AutomationPoint>, lane: &AutomationLane, from: f32, to: f32, at: f32) {
+    if from >= to {
+        return;
+    }
+    let points = &lane.points;
+    let mut i = points.partition_point(|p| p.beat <= from);
+    let mut start = from;
+    let mut push = |beat: f32, value: f32, curve: Curve| {
+        let beat = at + (beat - from);
+        if let Some(prev) = out.last_mut()
+            && prev.beat == beat
+        {
+            if prev.value != value {
+                // Keep a discontinuity at the seam without pulling the sweep
+                // on its left toward the first value on the right.
+                prev.beat = beat.next_down();
+                prev.curve = Curve::Hold;
+                if out.len() >= 2 && out[out.len() - 2].beat >= beat.next_down() {
+                    out.pop();
+                }
+            } else {
+                out.pop();
+            }
+        }
+        out.push(AutomationPoint { beat, value, curve });
+    };
+    loop {
+        let Some(right) = points.get(i) else {
+            let last = points[i - 1];
+            push(
+                start,
+                last.value,
+                if to.is_infinite() {
+                    last.curve
+                } else {
+                    Curve::Hold
+                },
+            );
+            break;
+        };
+        let end = to.min(right.beat);
+        if i == 0 {
+            push(start, right.value, Curve::Hold);
+        } else {
+            let left = points[i - 1];
+            let cut = start != left.beat || end != right.beat;
+            if !cut || matches!(left.curve, Curve::Linear | Curve::Hold) {
+                push(start, lane.at(start), left.curve);
+            } else {
+                // A fragment of an ease curve generally isn't the same ease
+                // curve. Approximate only the cut span in the knob's own units.
+                let n = (128. * (end - start) / (right.beat - left.beat)).ceil() as u32;
+                for j in 0..n {
+                    let x = start + (end - start) * (j as f32 / n as f32);
+                    push(x, lane.at(x), Curve::Linear);
+                }
+            }
+            if end == to && left.curve != Curve::Hold {
+                push(end, lane.at(end), Curve::Hold);
+            }
+        }
+        if end == to {
+            break;
+        }
+        start = end;
+        i += 1;
+    }
+}
+
 #[test]
 fn cut_audio_survives_pool_compaction() -> Result<()> {
     let mut p = Project::default();
@@ -296,34 +461,131 @@ fn cut_audio_survives_pool_compaction() -> Result<()> {
     assert!(std::sync::Arc::ptr_eq(&p.samples[0], &sample));
     p.validate()
 }
-/// Move points with the music around them. Points in removed time go.
-fn ripple(a: &mut Automation, map: impl Fn(f32) -> Option<f32>) {
-    let targets: Vec<_> = a.lanes().map(|l| l.target).collect();
-    for target in targets {
-        let lane = a.lane_mut(target);
-        lane.points.retain_mut(|x| match map(x.beat) {
-            Some(y) => {
-                x.beat = y;
-                true
-            }
-            None => false,
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sweep() -> Project {
+        let mut p = Project {
+            bpm: 60.,
+            ..Default::default()
+        };
+        p.tracks.push(Track::new("Keys", Sound::Keys));
+        p.tempo.push(TempoChange {
+            beat: 16.,
+            bpm: 120.,
+            ramp: true,
         });
-        if lane.points.is_empty() {
-            a.clear(target)
+        for i in [0, MASTER] {
+            let lane = p.lanes_mut(i).unwrap().lane_mut(AutomationTarget::Volume);
+            lane.points = vec![
+                AutomationPoint::new(0., -16.),
+                AutomationPoint::new(16., 0.),
+            ]
+            .into();
+        }
+        p
+    }
+
+    fn matches_source(p: &Project, pairs: &[(f32, f32)]) {
+        let clock = p.clock();
+        for &(beat, original) in pairs {
+            let bpm = clock.bpm_at(beat.into());
+            assert!(
+                (bpm - f64::from(60. + 3.75 * original)).abs() < 1e-4,
+                "{beat}: {bpm}"
+            );
+            for i in [0, MASTER] {
+                let db = p
+                    .lanes(i)
+                    .unwrap()
+                    .read(AutomationTarget::Volume, beat)
+                    .unwrap();
+                assert!((db - (original - 16.)).abs() < 1e-4, "{beat}: {db}");
+            }
         }
     }
-}
-/// Add the points of a copied range where it is pasted.
-fn place(a: &mut Automation, from: &Automation, range: std::ops::Range<f32>, at: f32) {
-    for l in from.lanes() {
-        for q in l.points.iter().filter(|q| range.contains(&q.beat)) {
-            let dest = a.lane_mut(l.target);
-            dest.bypass = l.bypass;
-            dest.points.push(AutomationPoint {
-                beat: at + (q.beat - range.start),
-                ..*q
-            });
-            dest.points.sort_by(|x, y| x.beat.total_cmp(&y.beat));
+
+    #[test]
+    fn duplicate_inside_sweeps_keeps_both_passes_and_the_release() -> Result<()> {
+        let mut p = sweep();
+        duplicate_section(&mut p, &[], 4., 8., true)?;
+        matches_source(
+            &p,
+            &[
+                (2., 2.),
+                (6., 6.),
+                (8., 4.),
+                (10., 6.),
+                (12., 8.),
+                (16., 12.),
+                (20., 16.),
+            ],
+        );
+        let clock = p.clock();
+        assert!((clock.span(4., 8.) - clock.span(8., 12.)).abs() < 1e-5);
+        // Moving the jump to a beat with less f32 precision must stay valid.
+        ripple_bars(&mut p, 1, 2)?;
+        matches_source(
+            &p,
+            &[(14., 6.), (16., 4.), (18., 6.), (20., 8.), (24., 12.)],
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn insert_delete_and_overwrite_preserve_the_outside_of_ramps() -> Result<()> {
+        let mut p = sweep();
+        ripple_bars(&mut p, 3, 1)?;
+        matches_source(&p, &[(4., 4.), (8., 8.), (10., 8.), (12., 8.), (16., 12.)]);
+        ripple_bars(&mut p, 3, -1)?;
+        matches_source(&p, &[(4., 4.), (8., 8.), (12., 12.)]);
+        let mut p = sweep();
+        let part = copy_section(&p, &[], 8., 12.)?;
+        paste_section(&mut p, &[], 4., &part, false)?;
+        matches_source(&p, &[(2., 2.), (4., 8.), (6., 10.), (8., 8.), (10., 10.)]);
+        let mut p = sweep();
+        delete_section(&mut p, &[], 4., 8., true)?;
+        matches_source(&p, &[(2., 2.), (4., 8.), (8., 12.), (12., 16.)]);
+        Ok(())
+    }
+
+    #[test]
+    fn partial_track_copy_preserves_curved_filters_and_steps_without_moving_the_master()
+    -> Result<()> {
+        let mut p = sweep();
+        p.tracks.push(Track::new("Bass", Sound::Bass));
+        let target = AutomationTarget::Cutoff;
+        let lane = p.tracks[0].automation.lane_mut(target);
+        lane.points = vec![
+            AutomationPoint {
+                beat: 0.,
+                value: 80.,
+                curve: Curve::Smooth,
+            },
+            AutomationPoint {
+                beat: 8.,
+                value: 16000.,
+                curve: Curve::Hold,
+            },
+            AutomationPoint::new(12., 40.),
+        ]
+        .into();
+        let before = p.clone();
+        duplicate_section(&mut p, &[0], 4., 12., true)?;
+        assert_eq!(p.master_automation, before.master_automation);
+        assert_eq!(p.tempo, before.tempo);
+        for (at, old) in [
+            (1.3, 1.3),
+            (11., 11.),
+            (12., 4.),
+            (14.15, 6.15),
+            (19., 11.),
+            (20., 12.),
+        ] {
+            let value = |p: &Project, beat| p.tracks[0].automation.read(target, beat).unwrap();
+            assert!((value(&p, at) / value(&before, old) - 1.).abs() < 0.001);
         }
+        Ok(())
     }
 }

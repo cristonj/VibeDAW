@@ -20,9 +20,7 @@ impl Rack {
         s.select(0, None);
         s.dock = Dock::Rack;
         s.snap = 0.5.into();
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
+        h.settle(3);
         h.studio.history.finish();
         Self { h }
     }
@@ -40,17 +38,8 @@ impl Rack {
         grid.min + vec2((step as f32 + 0.5) * cell, (row as f32 + 0.5) * 28.)
     }
     fn drag(&mut self, button: PointerButton, from: Pos2, to: Pos2) {
-        let key = |pos, pressed| Event::PointerButton {
-            pos,
-            button,
-            pressed,
-            modifiers: Modifiers::NONE,
-        };
-        self.h.tick(vec![Event::PointerMoved(from)]);
-        self.h.tick(vec![key(from, true)]);
-        self.h.tick(vec![Event::PointerMoved(from + vec2(9., 0.))]);
-        self.h.tick(vec![Event::PointerMoved(to)]);
-        self.h.tick(vec![key(to, false)]);
+        let points = [from, from + vec2(9., 0.), to];
+        self.h.stroke(button, Modifiers::NONE, &points);
         self.h.tick(vec![]);
     }
     fn hits(&self, track: usize) -> Vec<(f32, usize)> {
@@ -75,7 +64,7 @@ fn a_pattern_is_drawn_once_and_repeated_across_the_rack() {
     assert_eq!(r.hits(0), [(0., 8), (4., 8)]);
     // The bass joins in the second copy and plays in the first as well.
     let c = r.at(3, 2, 8);
-    r.h.tick(vec![Event::PointerMoved(c)]);
+    r.h.hover(c);
     r.drag(PointerButton::Primary, c, c);
     assert_eq!(r.hits(1), [(0., 1), (4., 1)]);
     assert_eq!(r.h.studio.clips_selected.len(), 2);

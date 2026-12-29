@@ -7,31 +7,9 @@ use crate::studio::panes::Panes;
 impl Harness {
     /// Drags with keys held, and lets go at the end.
     fn drag_with(&mut self, from: Pos2, to: Pos2, modifiers: Modifiers) {
-        let button = |pos, pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers,
-        };
-        self.tick(vec![Event::PointerMoved(from)]);
-        self.tick(vec![button(from, true)]);
-        for k in 1..=4 {
-            let at = from.lerp(to, k as f32 / 4.);
-            self.held(vec![Event::PointerMoved(at)], modifiers);
-        }
-        self.tick(vec![button(to, false)]);
+        let points = [0., 0.25, 0.5, 0.75, 1.].map(|k| from.lerp(to, k));
+        self.stroke(PointerButton::Primary, modifiers, &points);
         self.tick(vec![]);
-    }
-    /// A frame with keys held.
-    fn held(&mut self, events: Vec<Event>, modifiers: Modifiers) -> FullOutput {
-        let raw = RawInput {
-            modifiers,
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
-            events,
-            ..Default::default()
-        };
-        self.ctx
-            .run(raw, |ctx| self.studio.update(ctx, &mut self.frame))
     }
     /// One clip at the start, and where its name is.
     fn one_clip() -> (Self, Pos2) {
@@ -47,13 +25,8 @@ impl Harness {
         c.add(60, 0., 1., 0.8);
         p.tracks[0].clips.push(c);
         h.studio.reset(p, None);
-        for _ in 0..3 {
-            h.tick(vec![]);
-        }
-        let at = Self::spots(&h.tick(vec![]), "Held")
-            .into_iter()
-            .min_by(|a, b| a.y.total_cmp(&b.y))
-            .unwrap();
+        h.settle(3);
+        let at = h.tick(vec![]).spot("Held", |p| p.y);
         (h, at)
     }
     fn start(&self) -> f32 {
@@ -78,17 +51,12 @@ fn clips_have_their_own_grid_and_shift_ignores_it() {
 }
 
 impl Harness {
-    fn wheel(&mut self, at: Pos2, by: f32, modifiers: Modifiers) {
-        self.held(vec![Event::PointerMoved(at)], modifiers);
-        let turn = Event::MouseWheel {
-            unit: MouseWheelUnit::Point,
-            delta: vec2(0., by),
-            modifiers,
-        };
-        self.held(vec![turn], modifiers);
-        // The wheel glides to a stop.
+    fn turn_wheel(&mut self, at: Pos2, by: f32, modifiers: Modifiers) {
+        self.frame(vec![Event::PointerMoved(at)], 1. / 60., modifiers);
+        self.tick(vec![wheel(by, modifiers)]);
+        // Hold the keys while the wheel glides to a stop.
         for _ in 0..20 {
-            self.held(vec![], modifiers);
+            self.frame(vec![], 1. / 60., modifiers);
         }
     }
 }
@@ -106,7 +74,7 @@ fn the_wheel_zooms_around_the_pointer() {
     let left = 10. + h.studio.panes.headers(width);
     let beat = |h: &Harness| (h.studio.lane.offset + at.x - left - 10.) / h.studio.zoom;
     let (before, zoom) = (beat(&h), h.studio.zoom);
-    h.wheel(at, 60., Modifiers::COMMAND);
+    h.turn_wheel(at, 60., Modifiers::COMMAND);
     assert!(h.studio.zoom > zoom * 1.1);
     assert!(
         ppb(&h) > 0. && (beat(&h) - before).abs() < 3.,
@@ -115,9 +83,9 @@ fn the_wheel_zooms_around_the_pointer() {
     );
     // Alt changes the height of the tracks and never scrolls or zooms.
     let (zoom, offset) = (h.studio.zoom, h.studio.lane.offset);
-    h.wheel(at, 60., Modifiers::ALT);
+    h.turn_wheel(at, 60., Modifiers::ALT);
     let tall = h.studio.panes.track_height.unwrap();
-    h.wheel(at, 60., Modifiers::ALT);
+    h.turn_wheel(at, 60., Modifiers::ALT);
     assert!(h.studio.panes.track_height.unwrap() > tall);
     assert_eq!((h.studio.zoom, h.studio.lane.offset), (zoom, offset));
 }
@@ -138,7 +106,7 @@ fn zooming_keeps_the_playhead_locked_to_the_middle() {
     let at = pos2(400., 200.);
     for modifiers in [Modifiers::COMMAND, Modifiers::ALT] {
         h.studio.playing = true;
-        h.wheel(at, 50., modifiers);
+        h.turn_wheel(at, 50., modifiers);
         go(&mut h);
     }
     h.studio.zoom_by = Some(0.);
@@ -160,9 +128,8 @@ fn fit_and_zoom_to_selection_show_what_they_name() {
     assert!(h.studio.zoom < 1. && total >= left && h.studio.lane.offset == 0.);
     h.studio.select(1, Some(0));
     h.key(Key::Z);
-    h.tick(vec![]);
-    let out = h.tick(vec![]);
-    assert!(!Harness::spots(&out, "Far").is_empty());
+    let out = h.settle(2);
+    assert!(!out.spots("Far").is_empty());
     assert!(h.studio.zoom > 5.);
 }
 
@@ -176,12 +143,7 @@ fn rows_resize_from_a_header_edge_and_old_layouts_still_load() {
     h.studio.project.tracks[0].name = "Row one".into();
     h.studio.project.tracks[1].name = "Row two".into();
     h.tick(vec![]);
-    let row = |h: &mut Harness, name| {
-        let out = h.tick(vec![]);
-        let mut all = Harness::spots(&out, name);
-        all.sort_by(|a, b| a.y.total_cmp(&b.y));
-        all[0]
-    };
+    let row = |h: &mut Harness, name| h.tick(vec![]).spot(name, |p| p.y);
     let (one, two) = (row(&mut h, "Row one"), row(&mut h, "Row two"));
     assert!((two.y - one.y - 60.).abs() < 1.);
     // The name sits nine points above the middle of a row.
@@ -195,19 +157,17 @@ fn rows_resize_from_a_header_edge_and_old_layouts_still_load() {
 #[test]
 fn double_clicking_a_tab_fills_the_window_with_the_editor() {
     let mut h = Harness::new(1440., 1.);
-    let tab = Harness::ink(&h.tick(vec![]), "Mixer").center();
+    let tab = h.tick(vec![]).ink("Mixer").center();
     h.click_at(tab);
     h.click_at(tab);
     assert!(h.studio.panes.editor_full);
-    let up = Harness::ink(&h.tick(vec![]), "Mixer").center();
+    let up = h.tick(vec![]).ink("Mixer").center();
     assert!(up.y < tab.y - 100.);
-    for _ in 0..60 {
-        h.tick(vec![]);
-    }
+    h.settle(60);
     h.click_at(up);
     h.click_at(up);
     h.tick(vec![]);
-    let back = Harness::ink(&h.tick(vec![]), "Mixer").center();
+    let back = h.tick(vec![]).ink("Mixer").center();
     assert!((back.y - tab.y).abs() < 1.);
 }
 
@@ -225,23 +185,19 @@ impl Harness {
     /// Drops a file at a spot, the way Windows reports it.
     fn drop_file(&mut self, path: &std::path::Path, at: Pos2) {
         let raw = RawInput {
-            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
-            events: vec![Event::PointerMoved(at)],
             dropped_files: vec![DroppedFile {
                 path: Some(path.into()),
                 ..Default::default()
             }],
-            ..Default::default()
+            ..window(self.size, self.scale, vec![Event::PointerMoved(at)])
         };
-        let _ = self
-            .ctx
-            .run(raw, |ctx| self.studio.update(ctx, &mut self.frame));
+        run(&mut self.studio, &self.ctx, raw);
         for _ in 0..400 {
             self.tick(vec![]);
             if self.studio.file_job.is_none() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            std::thread::sleep(Duration::from_millis(5));
         }
         self.tick(vec![]);
         assert!(self.studio.error.is_none(), "{:?}", self.studio.error);
@@ -250,7 +206,7 @@ impl Harness {
     fn beat_width(&mut self, at: Pos2) -> f32 {
         self.studio.project.tracks[0].clips[0].start = 4.;
         self.tick(vec![]);
-        let moved = Self::spots(&self.tick(vec![]), "Held");
+        let moved = self.tick(vec![]).spots("Held");
         self.studio.project.tracks[0].clips[0].start = 0.;
         self.tick(vec![]);
         let x = moved.iter().find(|p| (p.y - at.y).abs() < 1.).unwrap().x;
@@ -300,28 +256,18 @@ fn dropped_files_land_under_the_pointer() {
 fn a_clip_held_at_the_edge_scrolls_and_stays_under_the_pointer() {
     let (mut h, at) = Harness::one_clip();
     h.studio.zoom = 4.;
-    for _ in 0..3 {
-        h.tick(vec![]);
-    }
+    h.settle(3);
     let beat = h.beat_width(at);
-    let button = |pos, pressed| Event::PointerButton {
-        pos,
-        button: PointerButton::Primary,
-        pressed,
-        modifiers: Modifiers::NONE,
-    };
     let edge = pos2(h.size.x - 12., at.y);
-    h.tick(vec![Event::PointerMoved(at)]);
-    h.tick(vec![button(at, true)]);
-    h.tick(vec![Event::PointerMoved(at + vec2(40., 0.))]);
-    h.tick(vec![Event::PointerMoved(edge)]);
+    h.hover(at);
+    h.tick(vec![left(at, true)]);
+    h.hover(at + vec2(40., 0.));
+    h.hover(edge);
     let before = h.studio.lane.offset;
-    for _ in 0..30 {
-        h.tick(vec![]);
-    }
+    h.settle(30);
     let offset = h.studio.lane.offset;
     assert!(offset > before + 100., "{offset}");
-    h.tick(vec![button(edge, false)]);
+    h.tick(vec![left(edge, false)]);
     h.tick(vec![]);
     let want = (edge.x - at.x + offset) / beat;
     assert!((h.start() - want).abs() <= 1., "{} {want}", h.start());
@@ -335,30 +281,13 @@ fn a_box_with_shift_adds_to_the_selection() {
     h.studio.project.tracks[1].clips.push(c);
     h.studio.select(0, Some(0));
     h.tick(vec![]);
-    let later = Harness::spots(&h.tick(vec![]), "Later")
-        .into_iter()
-        .min_by(|a, b| a.y.total_cmp(&b.y))
-        .unwrap();
+    let later = h.tick(vec![]).spot("Later", |p| p.y);
     let from = later - vec2(30., 0.);
     assert!(from.x > at.x);
     h.drag_with(from, later + vec2(10., 4.), Modifiers::NONE);
     assert_eq!(h.studio.clips_selected, [(1, 0)].into());
     h.studio.select(0, Some(0));
-    h.held(vec![], Modifiers::SHIFT);
-    h.tick(vec![Event::PointerMoved(from)]);
-    h.held(
-        vec![Event::PointerButton {
-            pos: from,
-            button: PointerButton::Primary,
-            pressed: true,
-            modifiers: Modifiers::SHIFT,
-        }],
-        Modifiers::SHIFT,
-    );
-    for k in 1..=4 {
-        let to = from.lerp(later + vec2(10., 4.), k as f32 / 4.);
-        h.held(vec![Event::PointerMoved(to)], Modifiers::SHIFT);
-    }
+    h.drag_with(from, later + vec2(10., 4.), Modifiers::SHIFT);
     assert_eq!(h.studio.clips_selected, [(0, 0), (1, 0)].into());
 }
 
@@ -369,10 +298,7 @@ fn a_left_edge_moves_starts_and_keeps_ends() {
     h.studio.snap = 0.25.into();
     let out = h.tick(vec![]);
     let name = crate::model::pitch_name_in(60, &key);
-    let text = Harness::spots(&out, &name)
-        .into_iter()
-        .max_by(|a, b| a.x.total_cmp(&b.x))
-        .unwrap();
+    let text = out.spot(&name, |p| -p.x);
     // The name sits just inside the note, which starts on beat 1.
     let grid = |h: &mut Harness| {
         let c = h.studio.selected().unwrap();
@@ -405,7 +331,7 @@ fn drum_steps_paint_and_clear_in_one_stroke() {
     h.studio.selected_mut().unwrap().notes.clear();
     h.studio.snap = 0.25.into();
     h.tick(vec![]);
-    let kick = Harness::ink(&h.tick(vec![]), "Kick");
+    let kick = h.tick(vec![]).ink("Kick");
     let from = pos2(kick.left() + 80., kick.center().y);
     h.studio.history.finish();
     let steps = |h: &Harness| h.studio.selected().unwrap().notes.len();
@@ -434,7 +360,7 @@ fn drawing_sets_the_length_and_octaves_step_the_view() {
     h.key(Key::B);
     assert!(h.studio.pen == Pen::Draw);
     h.tick(vec![]);
-    let row = Harness::ink(&h.tick(vec![]), "C4");
+    let row = h.tick(vec![]).ink("C4");
     let from = pos2(row.left() + 150., row.center().y);
     h.drag(from, from + vec2(200., 0.));
     let notes = h.studio.selected().unwrap().notes.to_vec();

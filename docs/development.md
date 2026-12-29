@@ -4,6 +4,23 @@ Vibe is one Rust crate built with eframe/egui. The [user guide](guide.md) covers
 
 ## Build and verify
 
+### Moving between worktrees
+
+For linked Git checkouts, `python scripts/dev.py` runs Cargo with the lockfile and a shared build directory. The first checkout compiles dependencies. New worktrees of the same clone reuse them, and each keeps its own final executable under `target/`. The build script tracks the checkout path because files in the next worktree can be older than the executable you just built. The cache lives under `Vibe/<clone-id>` in Local AppData, the XDG cache directory, or `~/Library/Caches` on macOS. Explicit Cargo target or build directory environment variables take precedence. A source archive without Git metadata uses the local target.
+
+```sh
+python scripts/dev.py check --tests
+python scripts/dev.py test -- editor::roll studio::interaction::grid
+python scripts/dev.py run
+python scripts/dev.py clippy --all-targets -- -D warnings
+```
+
+The test command matches either name in a single run. Add `--list` after the separator to see the matching tests. The helpers in `src/studio/testkit.rs` create headless windows, send input and find the visible text in a frame. Use a time or input sequence specific to the gesture when it matters. For an example see `src/studio/interaction.rs`.
+
+Cargo serializes builds sharing a directory. Test executables also live there, so use plain Cargo in a separate checkout to run two suites concurrently. Use plain Cargo for packaging too.
+
+### Local builds
+
 For local UI work, run `cargo run --locked`. When checking optimized audio or a large song during development, use `cargo run --locked --profile quick`. This profile uses incremental compilation and skips link-time optimization. Reuse the same profile across edits to keep its build cache warm. The first dev build optimizes dependencies, so allow extra time after a clean checkout. Use the release profile for distribution. It keeps ThinLTO and splits compilation across 16 codegen units.
 
 Run `cargo test --locked --profile quick` when a test processes a lot of audio. It shares its optimized dependencies with quick runs of the app. `.cargo/config.toml` links with the bundled `rust-lld` on Windows. Linux x64 uses it by default and macOS keeps Apple's linker. Changing a profile, the linker or `RUSTFLAGS` can rebuild every dependency, so leave them alone between edits.
@@ -18,7 +35,7 @@ cargo test --locked
 python -B scripts/test_package.py
 ```
 
-Normal tests use scripted provider subprocesses. The ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The others send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
+Normal tests use scripted providers over local channels. A few start this same test binary to exercise pipes, cancellation and process handoff. The ignored diagnostics in `src/provider_smoke.rs` use real signed-in clients. Only `saved_provider_sessions` sends no prompts. The others send synthetic requests and can use plan credits. Run them individually with permission. Avoid an unfiltered `--ignored` run.
 
 To compare changes to Cue’s instructions or tools, run `cargo test --locked --profile quick live_tasks -- --ignored --nocapture` before and after. It has a real model do one everyday task and writes a report with every tool call, its time, its answer and the tokens spent, next to the finished song. `VIBE_TASK` picks the task (`new`, `samples`, `extend`, `lyrics`, `balance`, `stutter`, `remix`, `nudge`, `show` or `hear`), `VIBE_TASK_OUT` is an existing folder for the results and `VIBE_SMOKE_EXE` is a built Vibe. `VIBE_SMOKE_PROVIDER`, `VIBE_SMOKE_MODEL` and `VIBE_SMOKE_EFFORT` choose the model. Set `VIBE_TASK_DEAF=1` to stop it listening to the song. Repeat each task, because the same model can take twice as long on another try.
 
@@ -32,15 +49,18 @@ Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows,
 
 | Path | Contents |
 | --- | --- |
-| `src/studio.rs`, `src/studio/` | App shell, toolbar, file jobs and taskbar pinning |
+| `src/studio.rs`, `src/studio/` | App shell, project tabs, toolbar, recording, score, library and history UI |
 | `src/editor.rs`, `src/editor/` | Arrangement, piano roll, drum grid and cues |
 | `src/mixer.rs`, `src/skin.rs`, `src/skin/` | Mixer, shared controls and the animated logo |
 | `src/audio.rs`, `src/audio/` | Renderer, live playback and stress tests |
-| `src/model.rs`, `src/files.rs`, `src/midi.rs` | Project model, `.vibe` files, audio import, WAV export and MIDI |
+| `src/dsp/` | Processing, note transcription and filter equations shared by playback, EQ and Cue |
+| `src/model/`, `src/files/`, `src/midi.rs` | Project model, file compatibility, codecs and MIDI |
+| `src/edit/`, `src/versions/` | Shared song edits, undoable changes, checkpoints and merges |
+| `src/studio/link/`, `shared/connect.rs`, `mobile/core/`, `mobile/app/` | Desktop host, shared protocol, mobile Rust library and React Native companion |
 | `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Cue panel, live edits, instructions and skills |
 | `src/providers.rs`, `src/providers/` | Codex App Server, Antigravity ACP and Claude Code clients, plan limits and the usage ledger |
 | `src/studio/settings.rs`, `src/studio/settings/` | Settings window, one file per larger page |
-| `site/` | Portal source. Netlify publishes only the allowlisted files in `dist-portal/` |
+| `site/`, `sync/` | Portal and account connections. Netlify publishes only the allowlisted files in `dist-portal/` |
 | `scripts/` | Installer definition, packaging and brand tools |
 | `legal/` | Historical web policies, kept as records. They are not desktop policies |
 
@@ -203,11 +223,12 @@ Run `cargo test --locked hosted_model_installs -- --ignored` to check the publis
 Complete these steps for every update before tagging. Include refreshed files in the release PR and record which build you checked.
 
 1. Update the README, guide, installation and upgrade instructions, feature names and release notes. Check the examples against the release build.
-2. Refresh the images with the commands below, using the same executable for both captures. Run them from the repository root with Pillow, NumPy and Chrome available.
+2. Refresh the images with the commands below, using the same desktop executable for the first two captures. Run from the repository root with Pillow, NumPy, Python Playwright and Chrome installed. The phone script uses the dependencies installed by `npm --prefix mobile/app ci` to bundle the offline demo for the website. Use a real iOS build for store screenshots. Set `CHROME` to override the Chrome executable.
 
    ```sh
    python scripts/screenshots.py --exe <path-to-vibe>
    python scripts/tour.py --exe <path-to-vibe>
+   python scripts/phone.py
    python scripts/social.py
    ```
 
@@ -222,6 +243,6 @@ If packaging stalls after both Mac builds succeed, run `gh workflow run desktop.
 
 Run `python3 scripts/desktop.py linux` after a release build on Linux. For macOS, set `MACOSX_DEPLOYMENT_TARGET=12.0` before compiling each slice. Run `python3 scripts/desktop.py test-mac` on each Mac and `python3 scripts/desktop.py macos --arm <arm64-binary> --intel <x86_64-binary>` on the packaging Mac. Output packages go in `target/dist`.
 
-Match the package version, tag, public guide and links in `site/index.html` and `scripts/portal.py`. Download the Windows, universal Mac and two Linux artifacts into a single folder, one subdirectory per artifact. Run `python scripts/release.py <artifact-directory> <empty-output-directory>` with Python 3.11 or later to verify the packages and generate one SHA-256 manifest. Publish the MSI, portable EXE, universal DMG, four Linux files and manifest on the GitHub release tagged at the tested source. Verify every asset anonymously before pushing the portal to main.
+When preparing the publication commit, run `python scripts/release.py --stage-links vX.Y.Z` in a separate checkout to match the guide, site and portal versions to Cargo. Keep those link changes off main until the assets have been published and verified. Download the Windows, universal Mac and two Linux artifacts into a single folder, one subdirectory per artifact. Run `python scripts/release.py <artifact-directory> <empty-output-directory>` with Python 3.11 or later to verify the packages and generate one SHA-256 manifest. Publish the MSI, portable EXE, universal DMG, four Linux files and manifest on the GitHub release tagged at the tested source. Verify every asset anonymously before pushing the portal to main.
 
 Netlify runs `python3 scripts/portal.py` and publishes the allowlisted files in `dist-portal`. All installer links go to versioned GitHub Releases URLs. Run `python -B scripts/test_portal.py` to check that boundary.

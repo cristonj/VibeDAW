@@ -10,6 +10,11 @@ pub(crate) fn glass_menu(ui: &Ui) -> Frame {
         .stroke(Stroke::new(1_f32, Color32::from_white_alpha(38)))
 }
 
+/// Left edge of the text, shared by menu actions and inline editors.
+pub(super) fn menu_inset(ui: &Ui) -> f32 {
+    ui.spacing().button_padding.x.max(10.)
+}
+
 pub(super) fn glass_highlight(hit: &Response, selected: bool) -> Option<Color32> {
     let alpha = if hit.is_pointer_button_down_on() {
         42
@@ -201,7 +206,7 @@ impl Widget for InkButton {
         let menu_row = menu && ui.layout().horizontal_justify();
         if menu_row {
             self.layout = self.layout.fallback_font(TextStyle::Body);
-            padding.x = padding.x.max(10.);
+            padding.x = menu_inset(ui);
         }
         if menu
             || (ui.layout().horizontal_justify() && ui.layout().horizontal_align() == Align::Min)
@@ -708,6 +713,7 @@ mod tests {
                         ui.set_width(200.);
                         ui.add(InkButton::new("Audio mix").right_text("Ctrl+E"));
                         ui.ink_button("Import");
+                        crate::skin::number_entry(ui, "Type value…", &mut 0., -1.0..=1.);
                         ui.ink_menu_button("Stems", |_| {});
                     });
                 });
@@ -721,14 +727,17 @@ mod tests {
             .shapes
             .iter()
             .filter_map(|s| match &s.shape {
-                Shape::Text(t) if ["Audio mix", "Import", "Stems"].contains(&t.galley.text()) => {
+                Shape::Text(t)
+                    if ["Audio mix", "Import", "Type value…", "Stems"]
+                        .contains(&t.galley.text()) =>
+                {
                     let font = t.galley.job.sections[0].format.font_id.clone();
                     Some((font, t.pos.x + t.galley.mesh_bounds.left()))
                 }
                 _ => None,
             })
             .collect();
-        assert_eq!(rows.len(), 3);
+        assert_eq!(rows.len(), 4);
         for (font, left) in &rows {
             assert_eq!(*font, FontId::proportional(14.));
             assert!((left - rows[0].1).abs() < 0.01);

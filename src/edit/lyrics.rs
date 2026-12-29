@@ -95,14 +95,6 @@ pub fn spread(p: &mut Project, i: usize, length: f32, grid: f32) -> Result<Strin
     let at = q.start;
     done(p, "Spread lyrics", at)
 }
-/// Replace timing, pronunciation, stress, pitch and spelling.
-pub fn set_word(p: &mut Project, i: usize, j: usize, w: Word) -> Result<String> {
-    let q = line(p, i)?;
-    *q.words.get_mut(j).context("Choose an existing word")? = w;
-    rebuild(q);
-    let at = q.start;
-    done(p, "Edited word", at)
-}
 fn rebuild(q: &mut Cue) {
     q.text.clear();
     for w in &q.words {
@@ -326,40 +318,38 @@ fn parse(k: &Clock, s: &str) -> Result<f32> {
     );
     Ok(k.beat(sec) as f32)
 }
-fn stamp(k: &Clock, b: f32, srt: bool) -> String {
-    let ms = (k.seconds(b.into()) * 1000.).round() as u64;
-    if srt {
-        format!(
-            "{:02}:{:02}:{:02},{:03}",
-            ms / 3600000,
-            ms / 60000 % 60,
-            ms / 1000 % 60,
-            ms % 1000
-        )
-    } else {
-        format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
-    }
-}
 fn sorted(p: &Project) -> Vec<&Cue> {
     let mut v: Vec<_> = p.cues.iter().filter(|c| c.lyric).collect();
     v.sort_by(|x, y| x.start.total_cmp(&y.start));
     v
 }
-/// Export simple or enhanced LRC with a trailing release tag.
-pub fn export_lrc(p: &Project, enhanced: bool) -> String {
-    let k = p.clock();
+pub fn export_txt(p: &Project) -> String {
     let mut out = String::new();
     for q in sorted(p) {
-        out += &format!("[{}]", stamp(&k, q.start, false));
-        if enhanced && !q.words.is_empty() {
+        out.push_str(&q.text);
+        out.push('\n');
+    }
+    out
+}
+/// Preserve word timing with enhanced LRC tags, including the final release.
+pub fn export_lrc(p: &Project) -> String {
+    let k = p.clock();
+    let stamp = |b: f32| {
+        let ms = (k.seconds(b.into()) * 1000.).round() as u64;
+        format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+    };
+    let mut out = String::new();
+    for q in sorted(p) {
+        out += &format!("[{}]", stamp(q.start));
+        if !q.words.is_empty() {
             for (j, w) in q.words.iter().enumerate() {
                 if j > 0 && !w.joined {
                     out.push(' ')
                 }
-                out += &format!("<{}>{}", stamp(&k, q.start + w.start, false), w.text)
+                out += &format!("<{}>{}", stamp(q.start + w.start), w.text)
             }
             if let Some(end) = q.end() {
-                out += &format!("<{}>", stamp(&k, end, false))
+                out += &format!("<{}>", stamp(end))
             }
         } else {
             out += &q.text
@@ -441,48 +431,81 @@ pub fn import_lrc(p: &mut Project, text: &str) -> Result<String> {
     p.cues.extend(cues);
     done(p, "Imported LRC", start)
 }
-/// Export numbered subtitles, using the next cue or bar for untimed endings.
+/// Untimed lines last until the next distinct start, or the end of the bar.
 pub fn export_srt(p: &Project) -> String {
+    fn stamp(ms: u64) -> String {
+        format!(
+            "{:02}:{:02}:{:02},{:03}",
+            ms / 3600000,
+            ms / 60000 % 60,
+            ms / 1000 % 60,
+            ms % 1000
+        )
+    }
     let k = p.clock();
-    let v = sorted(p);
+    let millis = |b: f32| (k.seconds(b.into()) * 1000.).round() as u64;
+    let mut lines = sorted(p);
+    lines.retain(|q| !q.text.trim().is_empty());
     let mut out = String::new();
-    for (i, q) in v.iter().enumerate() {
+    for (i, q) in lines.iter().enumerate() {
         let end = q.end().unwrap_or_else(|| {
-            v.get(i + 1)
+            let next = lines.partition_point(|x| x.start <= q.start);
+            lines
+                .get(next)
                 .map_or_else(|| p.meter.bar_end(p.meter.bar_at(q.start)), |x| x.start)
         });
+        let start = millis(q.start);
+        // Blank lines delimit SRT blocks. Only emit non-empty subtitle lines.
+        let text = q
+            .text
+            .lines()
+            .filter(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
         out += &format!(
             "{}\n{} --> {}\n{}\n\n",
             i + 1,
-            stamp(&k, q.start, true),
-            stamp(&k, end, true),
-            q.text
-        )
+            stamp(start),
+            stamp(millis(end).max(start + 1)),
+            text
+        );
     }
     out
 }
-/// Append timed SRT blocks, preserving embedded line breaks.
-pub fn import_srt(p: &mut Project, text: &str) -> Result<String> {
+/// Parse the whole file before inserting anything into the project.
+pub fn read_srt(p: &Project, text: &str) -> Result<Vec<Cue>> {
     let k = p.clock();
-    let old = p.cues.len();
-    for block in text
-        .replace("\r\n", "\n")
-        .split("\n\n")
-        .filter(|x| !x.trim().is_empty())
-    {
-        let mut lines = block.lines();
-        let (a, b) = lines
-            .find_map(|x| x.split_once("-->"))
+    let mut cues = vec![];
+    let mut lines = text.trim_start_matches('\u{feff}').lines();
+    while let Some(first) = lines.find(|s| !s.trim().is_empty()) {
+        let timing = if first.trim().parse::<u32>().is_ok() {
+            lines.next().context("Missing subtitle times")?
+        } else {
+            first
+        };
+        let (a, b) = timing
+            .split_once("-->")
             .context("Separate subtitle times with -->")?;
         let start = parse(&k, a)?;
         let end = parse(&k, b)?;
         range(start, end)?;
-        let mut q = Cue::new(start, lines.collect::<Vec<_>>().join("\n"), true);
+        let body = lines
+            .by_ref()
+            .take_while(|s| !s.trim().is_empty())
+            .collect::<Vec<_>>();
+        ensure!(!body.is_empty(), "Missing subtitle text");
+        let mut q = Cue::new(start, body.join("\n"), true);
         q.length = end - start;
-        p.cues.push(q);
+        cues.push(q);
     }
-    ensure!(p.cues.len() > old, "Supply numbered SRT blocks");
-    done(p, "Imported SRT", p.cues[old].start)
+    ensure!(!cues.is_empty(), "Supply numbered SRT blocks");
+    Ok(cues)
+}
+pub fn import_srt(p: &mut Project, text: &str) -> Result<String> {
+    let cues = read_srt(p, text)?;
+    let start = cues[0].start;
+    p.cues.extend(cues);
+    done(p, "Imported SRT", start)
 }
 
 #[cfg(test)]

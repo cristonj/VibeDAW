@@ -3,19 +3,6 @@
 use super::*;
 use crate::studio::shortcuts::Command;
 
-impl Harness {
-    fn press(&mut self, key: Key, modifiers: Modifiers) -> FullOutput {
-        self.tick(vec![Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }]);
-        self.tick(vec![])
-    }
-}
-
 #[test]
 fn a_changed_key_shows_wherever_the_command_does() {
     let mut h = Harness::new(1440., 1.);

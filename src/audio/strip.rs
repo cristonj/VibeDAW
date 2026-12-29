@@ -7,55 +7,9 @@ struct Filter {
 }
 impl Filter {
     fn set(&mut self, b: Band, sr: f32) {
-        use BandKind::*;
-        let (s, c) = (TAU * (b.freq / sr).min(0.49)).sin_cos();
-        let a = s / (2. * b.q);
-        let g = db(b.gain_db * 0.5);
-        let r = 2. * g.sqrt() * a;
-        let (u, v) = (g + 1., g - 1.);
-        let [b0, b1, b2, a0, a1, a2] = match b.kind {
-            Peak => [
-                1. + a * g,
-                -2. * c,
-                1. - a * g,
-                1. + a / g,
-                -2. * c,
-                1. - a / g,
-            ],
-            Notch => [1., -2. * c, 1., 1. + a, -2. * c, 1. - a],
-            LowPass => [
-                (1. - c) * 0.5,
-                1. - c,
-                (1. - c) * 0.5,
-                1. + a,
-                -2. * c,
-                1. - a,
-            ],
-            HighPass => [
-                (1. + c) * 0.5,
-                -1. - c,
-                (1. + c) * 0.5,
-                1. + a,
-                -2. * c,
-                1. - a,
-            ],
-            LowShelf => [
-                g * (u - v * c + r),
-                2. * g * (v - u * c),
-                g * (u - v * c - r),
-                u + v * c + r,
-                -2. * (v + u * c),
-                u + v * c - r,
-            ],
-            HighShelf => [
-                g * (u + v * c + r),
-                -2. * g * (v + u * c),
-                g * (u + v * c - r),
-                u - v * c + r,
-                2. * (v - u * c),
-                u - v * c - r,
-            ],
-        };
+        let w = TAU * (b.freq / sr).min(0.49);
+        let [b0, b1, b2, a0, a1, a2] =
+            crate::dsp::signal::Filter::from(b.kind).biquad(w, b.q, db(b.gain_db * 0.5));
         self.c = [b0, b1, b2, -a1, -a2].map(|x| x / a0);
     }
     fn run(&mut self, x: Frame) -> Frame {
@@ -226,15 +180,7 @@ impl Strip {
             a.limit_release = alpha(3.);
         }
         if let Some(freq) = self.cfg.high_pass {
-            self.m.filters[0].set(
-                Band {
-                    kind: BandKind::HighPass,
-                    freq,
-                    gain_db: 0.,
-                    q: 0.707,
-                },
-                self.sr,
-            )
+            self.m.filters[0].set(Band::high_pass(freq), self.sr)
         }
         for (i, b) in self.cfg.eq.iter().enumerate() {
             self.m.filters[i + 1].set(*b, self.sr)
@@ -248,15 +194,7 @@ impl Strip {
                 Width => self.cfg.width = v,
                 HighPass if self.cfg.high_pass != Some(v) => {
                     self.cfg.high_pass = Some(v);
-                    self.m.filters[0].set(
-                        Band {
-                            kind: BandKind::HighPass,
-                            freq: v,
-                            gain_db: 0.,
-                            q: 0.707,
-                        },
-                        self.sr,
-                    );
+                    self.m.filters[0].set(Band::high_pass(v), self.sr);
                 }
                 EqGain(i) => {
                     if let Some(b) = self.cfg.eq.get_mut(i as usize)
@@ -322,13 +260,7 @@ impl Strip {
             x = x.map(|v| v * m.gate)
         }
         if let Some(g) = c.compressor {
-            let over = 20. * (peak.max(1e-9)).log10() - g.threshold_db;
-            let k = g.knee_db;
-            let reduction = if over.abs() < k * 0.5 {
-                (over + k * 0.5).powi(2) / (2. * k)
-            } else {
-                over.max(0.)
-            } * (1. - 1. / g.ratio);
+            let reduction = g.reduction_db(20. * (peak.max(1e-9)).log10());
             m.compression += (reduction - m.compression)
                 * if reduction > m.compression {
                     a.comp_attack

@@ -212,6 +212,7 @@ impl Menus {
                 }
             });
             if c.sample.is_some() {
+                audio::notes_menu(ui, s, &ids);
                 submenu(ui, "Takes", |ui| {
                     for (name, collect) in [("Collect takes", true), ("Flatten", false)] {
                         if clicked(ui, name) {
