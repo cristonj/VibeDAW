@@ -12,6 +12,7 @@ import {
   PanResponder,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -374,6 +375,7 @@ export type Action = {
   detail?: string;
   icon: Icon;
   selected?: boolean;
+  disabled?: boolean;
   danger?: boolean;
   on: () => void;
 };
@@ -395,7 +397,13 @@ export function Menu({
   }>();
   const window = useWindowDimensions();
   const close = () => place(undefined);
-  const above = !!at && at.y > window.height / 2;
+  const insets = useSafeAreaInsets();
+  const above = at ? at.y - insets.top - 12 : 0;
+  const below = at ? window.height - insets.bottom - at.y - at.h - 6 : 0;
+  const width = Math.min(
+    MENU_WIDTH,
+    window.width - insets.left - insets.right - 24,
+  );
   return (
     <View ref={anchor} collapsable={false}>
       {children(() =>
@@ -416,57 +424,65 @@ export function Menu({
           <Glass
             style={{
               position: "absolute",
-              width: MENU_WIDTH,
+              width,
+              maxHeight: Math.max(above, below) - 12,
               borderRadius: 24,
               paddingVertical: 6,
               left: Math.max(
-                12,
+                insets.left + 12,
                 Math.min(
-                  at.x + at.w - MENU_WIDTH,
-                  window.width - MENU_WIDTH - 12,
+                  at.x + at.w - width,
+                  window.width - insets.right - width - 12,
                 ),
               ),
-              ...(above
+              ...(above > below
                 ? { bottom: window.height - at.y + 12 }
                 : { top: at.y + at.h + 6 }),
             }}
           >
-            {actions.map((a) => {
-              const color = a.danger ? c.onDanger : c.foreground;
-              return (
-                <Pressable
-                  key={a.id}
-                  accessibilityRole="menuitem"
-                  accessibilityState={{ selected: a.selected }}
-                  onPress={() => {
-                    close();
-                    a.on();
-                  }}
-                  style={({ pressed }) => [
-                    {
-                      minHeight: 48,
-                      flexDirection: "row",
-                      alignItems: "center",
-                      gap: 12,
-                      paddingHorizontal: 16,
-                      paddingVertical: 8,
-                    },
-                    pressed && { backgroundColor: c.borderSubtle },
-                  ]}
-                >
-                  <a.icon size={22} color={color} />
-                  <View style={s.fill}>
-                    <Txt color={color}>{a.title}</Txt>
-                    {a.detail && (
-                      <Txt role="label" color={c.muted}>
-                        {a.detail}
-                      </Txt>
-                    )}
-                  </View>
-                  {a.selected && <IconCheck size={17} color={color} />}
-                </Pressable>
-              );
-            })}
+            <ScrollView keyboardShouldPersistTaps="handled" bounces={false}>
+              {actions.map((a) => {
+                const color = a.disabled
+                  ? c.muted
+                  : a.danger
+                    ? c.onDanger
+                    : c.foreground;
+                return (
+                  <Pressable
+                    key={a.id}
+                    accessibilityRole={a.selected === undefined ? "menuitem" : "checkbox"}
+                    aria-checked={a.selected}
+                    disabled={a.disabled}
+                    onPress={() => {
+                      close();
+                      a.on();
+                    }}
+                    style={({ pressed }) => [
+                      {
+                        minHeight: 48,
+                        flexDirection: "row",
+                        alignItems: "center",
+                        gap: 12,
+                        paddingHorizontal: 16,
+                        paddingVertical: 8,
+                      },
+                      pressed && { backgroundColor: c.borderSubtle },
+                    ]}
+                  >
+                    <a.icon size={22} color={color} />
+                    <View style={s.fill}>
+                      <Txt color={color}>{a.title}</Txt>
+                      {a.detail && (
+                        <Txt role="label" color={c.muted}>
+                          {a.detail}
+                        </Txt>
+                      )}
+                    </View>
+                    {a.selected && <IconCheck size={17} color={color} />}
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
           </Glass>
         )}
       </Modal>

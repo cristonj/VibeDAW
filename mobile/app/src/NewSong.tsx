@@ -7,7 +7,9 @@ import type { Song } from "./state";
 import { call } from "./connect";
 export function NewSong({
   navigation,
+  online,
 }: {
+  online: boolean;
   navigation: Screen<"Songs">["navigation"];
 }) {
   const form = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -27,7 +29,7 @@ export function NewSong({
     fontFamily: font.medium,
   };
   async function create() {
-    if (busy || !valid || !name.trim()) return;
+    if (!online || busy || !valid || !name.trim()) return;
     setBusy(true);
     fail("");
     try {
@@ -60,6 +62,7 @@ export function NewSong({
       <Button
         compact
         label="New song"
+        disabled={!online}
         icon={icons.Plus}
         on={() => {
           fail("");

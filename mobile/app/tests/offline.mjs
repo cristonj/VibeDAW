@@ -299,9 +299,9 @@ test("offlineStatus, readMatchLoudness, cleanKeepItem and formatBytes", () => {
 
   assert.equal(off.formatBytes(undefined), "");
   assert.equal(off.formatBytes(0), "");
-  assert.equal(off.formatBytes(512), "512 B");
-  assert.equal(off.formatBytes(2048), "2 KB");
-  assert.equal(off.formatBytes(12.4 * 1024 * 1024), "12.4 MB");
-  assert.equal(off.formatBytes(148 * 1024 * 1024), "148 MB");
-  assert.equal(off.formatBytes(1.5 * 1024 * 1024 * 1024), "1.5 GB");
+  assert.equal(off.formatBytes(512), "512\u00a0B");
+  assert.equal(off.formatBytes(2048), "2\u00a0KB");
+  assert.equal(off.formatBytes(12.4 * 1024 * 1024), "12.4\u00a0MB");
+  assert.equal(off.formatBytes(148 * 1024 * 1024), "148\u00a0MB");
+  assert.equal(off.formatBytes(1.5 * 1024 * 1024 * 1024), "1.5\u00a0GB");
 });

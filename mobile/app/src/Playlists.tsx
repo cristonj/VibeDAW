@@ -151,7 +151,7 @@ const RowText = ({
     <Txt weight="medium" color={dimmed ? c.muted : c.foreground} numberOfLines={2}>
       {title}
     </Txt>
-    <Txt role="caption" color={subColor ?? c.muted} numberOfLines={1}>
+    <Txt role="caption" color={subColor ?? c.muted} numberOfLines={2}>
       {sub}
     </Txt>
   </View>

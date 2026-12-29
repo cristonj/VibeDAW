@@ -23,7 +23,8 @@ export function supports(
     | "songs"
     | "queue"
     | "master"
-    | "together",
+    | "together"
+    | "matchLoudness",
 ) {
   return demo
     ? feature !== "voice" && feature !== "reading"

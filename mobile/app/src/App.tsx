@@ -217,7 +217,8 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
     [online, setOnline] = useState(false),
     [busy, wait] = useState(false),
     [error, fail] = useState("");
-  const offline = useDownloads();
+  const canMatch = !online || supports("matchLoudness");
+  const offline = useDownloads(canMatch);
   const {
     downloads,
     refreshDownloads,
@@ -319,9 +320,12 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
               {
                 id: "match-loudness",
                 title: "Match loudness",
-                detail: demo
-                  ? "Balance listening volume"
-                  : "Future streams & new downloads",
+                disabled: !canMatch,
+                detail: !canMatch
+                  ? "Requires desktop Vibe 0.14 or later"
+                  : demo
+                    ? "Balance listening volume"
+                    : "Future streams & new downloads",
                 icon: icons.AudioLines,
                 selected: matchLoudness,
                 on: toggleMatchLoudness,
@@ -385,7 +389,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
           </Menu>
         ),
       }),
-    [navigation, reset, usage, close, matchLoudness, toggleMatchLoudness],
+    [navigation, reset, usage, close, canMatch, matchLoudness, toggleMatchLoudness],
   );
   return (
     <>
@@ -406,7 +410,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
         }
         ListHeaderComponent={
           <>
-            <NewSong navigation={navigation} />
+            <NewSong navigation={navigation} online={online} />
             <Playlists
               items={catalog}
               visibleItems={visiblePlayable}
@@ -584,6 +588,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Open ${item.name}`}
+                  accessibilityHint={badge.text || undefined}
                   onPress={() => {
                     close();
                     navigation.navigate("Song", openTarget);
@@ -614,7 +619,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                       role="caption"
                       color={badge.color}
                       style={{ marginTop: 2 }}
-                      numberOfLines={1}
+                      numberOfLines={2}
                     >
                       {badge.text}
                     </Txt>

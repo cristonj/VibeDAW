@@ -235,10 +235,10 @@ export function totalBytes(items: readonly Item[]): number {
 export function formatBytes(bytes?: number): string {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes <= 0)
     return "";
-  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  if (bytes < 1024) return `${Math.round(bytes)}\u00a0B`;
   const kb = bytes / 1024;
-  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
+  if (kb < 1024) return `${Math.max(1, Math.round(kb))}\u00a0KB`;
   const mb = kb / 1024;
-  if (mb < 1024) return `${mb < 100 ? mb.toFixed(1) : Math.round(mb)} MB`;
-  return `${(mb / 1024).toFixed(1)} GB`;
+  if (mb < 1024) return `${mb < 100 ? mb.toFixed(1) : Math.round(mb)}\u00a0MB`;
+  return `${(mb / 1024).toFixed(1)}\u00a0GB`;
 }

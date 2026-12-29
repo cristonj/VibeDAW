@@ -58,7 +58,7 @@ export function downloadLabel(
     online && stale
       ? "Update available"
       : savedOnly
-        ? "Saved on phone"
+        ? "Saved"
         : "Offline";
   return {
     text: [text, saved.matchLoudness && "Matched", formatBytes(saved.bytes)]
@@ -71,10 +71,13 @@ export function downloadLabel(
 const MATCH = "vibeMatchLoudness";
 
 /** Downloads belong to the paired computer and outlive the current connection. */
-export function useDownloads() {
-  const [matchLoudness, setMatchLoudness] = useState(() =>
+export function useDownloads(canMatch: boolean) {
+  const [preferMatched, setMatchLoudness] = useState(() =>
     readMatchLoudness(storage(MATCH)),
   );
+  // Older hosts return an ordinary mix even when asked for matching.
+  // Keep the preference for when the host upgrades, without retrying it.
+  const matchLoudness = canMatch && preferMatched;
   const [downloads, setDownloads] = useState<Item[]>([]);
   const [transfer, report] = useState<Transfer | null>(null);
   const [offlineError, setOfflineError] = useState("");
