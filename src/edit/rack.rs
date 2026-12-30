@@ -187,7 +187,21 @@ pub fn fill_rack_row(
             write_step(&mut draft, row, beat, step, Some(velocity))?;
         }
     }
-    links::check_linked_notes(&draft, &ids)?;
+    // Subtracting the clip start gives the same triplet slightly different
+    // local times in different bars. Only tolerate this on the filled row.
+    // sync_links then copies one exact result to every linked instance.
+    links::check_linked_notes(&draft, &ids, |a, b| {
+        a == b
+            || (a.pitch == row.1
+                && (a.start - b.start).abs() < racks::NEAR
+                && (a.duration - b.duration).abs() < racks::NEAR
+                && *a
+                    == Note {
+                        start: a.start,
+                        duration: a.duration,
+                        ..*b
+                    })
+    })?;
     sync_links(p, &mut draft);
     draft.validate()?;
     *p = draft;
@@ -200,6 +214,45 @@ pub fn fill_rack_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_triplets_keep_the_same_local_timing_in_every_bar() -> Result<()> {
+        for start in [0., 1000., 4000.] {
+            for steps in [6usize, 12, 24] {
+                let step = 4. / steps as f32;
+                let mut p = Project::default();
+                let mut t = Track::new("Kit", Sound::Drums);
+                for bar in 0..2 {
+                    t.clips.push(Clip::new("Bar", start + bar as f32 * 4., 4.));
+                }
+                p.tracks.push(t);
+                link(&mut p, &[(0, 0), (0, 1)])?;
+                let fill = |p: &mut Project, n| {
+                    fill_rack_row(
+                        p,
+                        (0, 42),
+                        start..start + 8.,
+                        step,
+                        Some(chain::Rhythm::every(n)),
+                        0.7,
+                    )
+                };
+                for n in [1, 2, 4] {
+                    if !steps.is_multiple_of(usize::from(n)) {
+                        continue;
+                    }
+                    fill(&mut p, n)?;
+                    let clips = &p.tracks[0].clips;
+                    assert_eq!(clips[0].notes.len(), steps / usize::from(n));
+                    assert_eq!(clips[0].notes, clips[1].notes);
+                }
+                let before = p.clone();
+                assert!(fill(&mut p, 5).unwrap_err().to_string().contains("unlink"));
+                assert_eq!(p, before);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_rack_fill_must_fit_every_linked_copy() -> Result<()> {

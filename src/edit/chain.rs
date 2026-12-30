@@ -283,7 +283,7 @@ impl Tool {
             Reverse => reverse_notes(p, ids),
             Invert => invert(p, ids),
         }?;
-        links::check_linked_notes(p, ids)?;
+        links::check_linked_notes(p, ids, Note::eq)?;
         Ok(label)
     }
 

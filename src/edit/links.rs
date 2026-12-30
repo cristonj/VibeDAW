@@ -24,7 +24,11 @@ pub(super) fn editable_notes(p: &Project, ids: &[ClipId]) -> Result<()> {
 }
 
 /// Include targeted copies even when one is already playing the requested notes.
-pub(super) fn check_linked_notes(p: &Project, ids: &[ClipId]) -> Result<()> {
+pub(super) fn check_linked_notes(
+    p: &Project,
+    ids: &[ClipId],
+    same: impl Fn(&Note, &Note) -> bool,
+) -> Result<()> {
     let mut intended = std::collections::HashMap::new();
     for &id in ids {
         let c = clip(p, id)?;
@@ -32,7 +36,7 @@ pub(super) fn check_linked_notes(p: &Project, ids: &[ClipId]) -> Result<()> {
             && let Some(notes) = intended.insert(link, &c.notes)
         {
             ensure!(
-                *notes == c.notes,
+                notes.len() == c.notes.len() && notes.iter().zip(&c.notes).all(|(a, b)| same(a, b)),
                 "Linked copies need different notes here. Select one copy or unlink them first."
             );
         }
