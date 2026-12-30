@@ -1,5 +1,6 @@
 // Welcome, list rows and header menu adapted from T3 Code mobile. See THIRD_PARTY.md.
 import { LanguagePicker, useLanguage } from "./Language";
+import { deviceUnlinked } from "./continuity";
 import { onReturn } from "./lifecycle";
 import { Usage } from "./Usage";
 import React, { useEffect, useState, useCallback } from "react";
@@ -40,6 +41,7 @@ import {
 import {
   Button,
   EmptyState,
+  Sheet,
   IconButton,
   Menu,
   Notice,
@@ -217,7 +219,7 @@ function Pair({ done }: { done: () => void }) {
     </SafeAreaView>
   );
 }
-function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
+function Songs({ navigation, route, reset }: Screen<"Songs"> & { reset: () => void }) {
   const { t } = useLanguage();
   const { play, close } = useLibraryPlayer();
   const [settings, openSettings] = useState(false);
@@ -318,8 +320,16 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
       };
     }, [load]),
   );
-  const revoked = /device unlinked|pair again/i.test(error);
+  const revoked = deviceUnlinked(error);
+  const [confirm, ask] = useState(false);
+  useEffect(() => {
+    if (route.params?.pairAgain) {
+      ask(true);
+      navigation.setParams({ pairAgain: undefined });
+    }
+  }, [route.params?.pairAgain, navigation]);
   async function leave() {
+    ask(false);
     try {
       close();
       const real = !demo;
@@ -389,7 +399,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 title: demo ? t("Exit Demo") : t("Unlink This Device"),
                 icon: demo ? IconLogout : IconUnlink,
                 danger: true,
-                on: leave,
+                on: demo ? leave : () => ask(true),
               },
             ]}
           >
@@ -408,6 +418,12 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
   );
   return (
     <>
+      <Sheet open={confirm} close={() => ask(false)}>
+        <Txt role="title">{t("Unlink This Device")}</Txt>
+        <Txt>Unlinking removes this device’s downloads, playlists and unsent drafts. Projects on the computer stay in place.</Txt>
+        <Button label={t("Cancel")} on={() => ask(false)} />
+        <Button label={t("Unlink This Device")} on={leave} />
+      </Sheet>
       {settings && <Usage close={() => openSettings(false)} />}
       <FlatList
         data={results}
@@ -533,18 +549,18 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
               >
                 <View style={s.fill}>
                   <Txt role="footnote" weight="medium">
-                    {t("Computer Offline")}
+                    {revoked ? t("Device Unlinked") : t("Computer Offline")}
                   </Txt>
                   <Txt role="caption" color={c.muted} numberOfLines={2}>
                     Saved songs stay playable. {error}
                   </Txt>
                 </View>
-                <Button compact light label={revoked ? t("Pair Again") : t("Retry")} on={revoked ? leave : load} />
+                <Button compact light label={revoked ? t("Pair Again") : t("Retry")} on={revoked ? () => ask(true) : load} />
               </View>
             )}
             {error && !downloads.length ? (
               <EmptyState title={revoked ? t("Device Unlinked") : t("Open Vibe on That Computer")} detail={error}>
-                <Button light label={revoked ? t("Pair Again") : t("Retry")} on={revoked ? leave : load} />
+                <Button light label={revoked ? t("Pair Again") : t("Retry")} on={revoked ? () => ask(true) : load} />
               </EmptyState>
             ) : !busy && !catalog.length ? (
               <EmptyState

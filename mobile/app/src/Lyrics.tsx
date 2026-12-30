@@ -48,6 +48,8 @@ import {
 } from "./icons";
 
 type Props = {
+  recording: boolean;
+  lock: (busy: boolean) => void;
   song: Song;
   time: number;
   playing: boolean;
@@ -219,6 +221,8 @@ const options = {
   mirror: "Mirror glass",
 };
 function Stage({
+  recording,
+  lock,
   lines,
   time,
   playing,
@@ -228,7 +232,6 @@ function Stage({
   close,
   save,
 }: { lines: Line[]; close: () => void } & Props) {
-  const [recording, lock] = useState(false);
   const [d, set] = useState(displayPreferences),
     [display, show] = useState(false),
     [loop, repeat] = useState<Line>();
@@ -606,6 +609,8 @@ function Stage({
   );
 }
 export default function Lyrics({
+  recording,
+  lock,
   song,
   time,
   playing,
@@ -671,6 +676,7 @@ export default function Lyrics({
       );
       return;
     }
+    ask(false);
     saving(true);
     fail("");
     try {
@@ -817,7 +823,7 @@ export default function Lyrics({
       </ScrollView>
       {stage && !!lines.length && (
         <Stage
-          {...{ lines, time, playing, toggle, seek, song, save }}
+          {...{ lines, time, playing, toggle, seek, song, save, recording, lock }}
           close={() => open(false)}
         />
       )}
@@ -844,7 +850,7 @@ export default function Lyrics({
               on={() => commit()}
             />
           </View>
-          {asking && (
+          {asking && !busy && (
             <DraftActions
               keep={() => ask(false)}
               discard={() => select(null)}

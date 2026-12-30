@@ -310,6 +310,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
   }
   async function submit() {
     if (busy || blocked) return;
+    ask(false);
     setBusy(true);
     preview.stop();
     setError("");
@@ -381,7 +382,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
             action={submit}
           />
         </View>
-        {asking && (
+        {asking && !busy && (
           <DraftActions
             keep={() => ask(false)}
             discard={close}

@@ -16,6 +16,8 @@ import {
   ScrollView,
   View,
 } from "react-native";
+import { deviceUnlinked } from "./continuity";
+import { onReturn } from "./lifecycle";
 import { usePlayback } from "./Playback";
 import { clock, musicalPosition } from "./motion";
 import { IconPause, IconPlay, icons } from "./icons";
@@ -35,6 +37,7 @@ import { Asks, Fade, Question, Reply, Worked, Working } from "./Feed";
 import {
   Txt,
   IconButton,
+  Button,
   EmptyState,
   Notice,
   explain,
@@ -93,13 +96,15 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
       scroll.current?.scrollToEnd({ animated: false });
   }, []);
   useEffect(() => {
-    const sub = AppState.addEventListener("change", (v) => {
-      const foreground = v === "active";
-      setActive(foreground);
-      if (!foreground) drafts.flush();
+    if (!focused) return;
+    return onReturn(() => {
+      setActive(true);
+      refresh((n) => n + 1);
+    }, () => {
+      setActive(false);
+      drafts.flush();
     });
-    return () => sub.remove();
-  }, []);
+  }, [focused]);
   useEffect(() => {
     const show = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hide = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
@@ -131,6 +136,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
         offline("");
       } catch (e) {
         if (alive) offline(explain(e));
+        if (deviceUnlinked(explain(e))) return;
       }
       if (alive) timer = setTimeout(load, poll(previous.current, true));
     }
@@ -142,7 +148,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   }, [active, focused, thread, id, version]);
   const audioBlocked = !!audio && !!(state?.busy || state?.question);
   async function reply(text: string, clearDraft = false) {
-    if (sending || !text.trim()) return;
+    if (!active || sending || !text.trim()) return;
     wait(true);
     fail("");
     try {
@@ -160,7 +166,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     }
   }
   async function action(kind: "send" | "stop") {
-    if (sending) return;
+    if (!active || sending) return;
     if (kind === "send" && audioBlocked) return;
     if (kind === "send" && state?.question) return reply(draft, true);
     if (kind === "send" && !draft.trim() && !audio) return;
@@ -340,6 +346,9 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
               scroll.current?.scrollToEnd({ animated: true });
             }}
           />
+          {deviceUnlinked(network || error) && (
+            <Button label="Pair Again" on={() => navigation.popTo("Songs", { pairAgain: true })} />
+          )}
           {!!message && (
             <View style={{ marginBottom: 8 }}>
               <Notice message={message} />
@@ -404,7 +413,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
               busy={!!state?.busy}
               asked={!!state?.question}
               sending={sending}
-              sendDisabled={audioBlocked}
+              sendDisabled={!active || audioBlocked || deviceUnlinked(network || error)}
               send={() => action("send")}
               stop={() => action("stop")}
             />
@@ -450,11 +459,6 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
     return () => { current = false; };
   }, [id, recheck, revision, bind, retry]);
   if (!activeSong) return null;
-  if (mixError) return (
-    <Pressable accessibilityRole="button" onPress={() => again((value) => value + 1)}>
-      <Notice message={mixError + " Tap to refresh the mix."} />
-    </Pressable>
-  );
   const pos = musicalPosition(activeSong, playback.time);
   return (
     <View
@@ -514,6 +518,20 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
           />
         </View>
       </View>
+      {!!(mixError || playback.error) && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => {
+            if (mixError || /song changed/i.test(playback.error ?? ""))
+              again((value) => value + 1);
+            else playback.retryMix();
+          }}
+        >
+          <Txt role="footnote" color={c.warning} numberOfLines={2}>
+            {mixError || playback.error} · Retry
+          </Txt>
+        </Pressable>
+      )}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}

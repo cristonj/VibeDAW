@@ -35,7 +35,7 @@ import { dismisses, friendly, type Item } from "./state";
 import { c, font, type } from "./theme";
 import { IconCheck, type Icon } from "./icons";
 export type Routes = {
-  Songs: undefined;
+  Songs: { pairAgain?: boolean } | undefined;
   Song: Item & { focusTrack?: number; startTime?: number };
   Thread: {
     id: string;

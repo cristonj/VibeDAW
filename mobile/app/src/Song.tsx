@@ -4,6 +4,7 @@ import { LoopSheet } from "./LoopSheet";
 import { barsLabel, loopSpan } from "./loop";
 import { discover, supports } from "./connect";
 import { useLanguage } from "./Language";
+import { deviceUnlinked, recordingGate } from "./continuity";
 import { onReturn } from "./lifecycle";
 import { Key, feel, Bevel, edge } from "./Hardware";
 // Thread rows adapted from T3 Code mobile thread-list-items.tsx (ThreadRowLines,
@@ -152,7 +153,7 @@ function Studio({
     start,
     playing,
     time,
-    playable,
+    canStart,
     seek,
     toggle,
     pause,
@@ -313,7 +314,7 @@ function Studio({
           tone={playing ? c.primary : undefined}
           style={{ width: 40, minHeight: 40, paddingHorizontal: 0 }}
           on={toggle}
-          disabled={!playing && !pending && (!playable || !verified)}
+          disabled={!playing && !pending && !canStart}
         >
           {pending ? (
             <ActivityIndicator color={c.onPrimary} />
@@ -617,6 +618,8 @@ function Studio({
       )}
       {tab === "Lyrics" && (
         <Lyrics
+          recording={recording}
+          lock={lock}
           song={song}
           time={time}
           playing={playing}
@@ -713,6 +716,7 @@ const Threads = React.memo(function Threads({
           }
         } catch (e) {
           if (alive) fail(explain(e));
+          if (deviceUnlinked(explain(e))) return;
         }
         if (alive) timer = setTimeout(load, 4000);
       }
@@ -752,6 +756,9 @@ const Threads = React.memo(function Threads({
         />
       </Section>
       {!!error && <Notice message={error} />}
+      {deviceUnlinked(error) && (
+        <Button label="Pair Again" on={() => navigation.popTo("Songs", { pairAgain: true })} />
+      )}
       {(snapshot || !!query) && (
         <Search
           label={
@@ -843,10 +850,13 @@ export default function SongScreen(props: Screen<"Song">) {
 function OpenSong(props: Screen<"Song">) {
   const { id, name, bpm, revision } = props.route.params;
   const generation = useRef(0);
-  const [recording, lock] = useState(false);
-  const capturing = useRef(false);
-  const deferred = useRef(false);
-  capturing.current = recording;
+  const [recording, setRecording] = useState(false);
+  const [gate] = useState(recordingGate);
+  const lock = useCallback((busy: boolean) => {
+    // The permission dialog can activate the app before React re-renders.
+    if (gate.set(busy)) refresh((n) => n + 1);
+    setRecording(busy);
+  }, [gate]);
   const [song, set] = useState<Song | undefined>(() => cachedSong(id)),
     [error, fail] = useState(""),
     [verified, verify] = useState(false),
@@ -905,17 +915,10 @@ function OpenSong(props: Screen<"Song">) {
     });
     return () => listener.remove();
   }, [edits]);
-  useEffect(() => {
-    if (!recording && deferred.current) {
-      deferred.current = false;
-      refresh((n) => n + 1);
-    }
-  }, [recording]);
   useFocusEffect(
     useCallback(() => onReturn(() => {
-      if (capturing.current) deferred.current = true;
-      else refresh((n) => n + 1);
-    }), []),
+      if (!gate.defer()) refresh((n) => n + 1);
+    }), [gate]),
   );
   useFocusEffect(
     useCallback(() => {
@@ -939,10 +942,7 @@ function OpenSong(props: Screen<"Song">) {
                 : known?.revision,
           });
           const next = refreshedSong(cached, r);
-          if (!live() || capturing.current) {
-            if (live()) deferred.current = true;
-            return;
-          }
+          if (!live() || gate.defer()) return;
           edits.accept(next);
           remember(next);
           set(next);
@@ -960,8 +960,7 @@ function OpenSong(props: Screen<"Song">) {
           await response;
           finished = true;
         } catch (e) {
-          if (live() && capturing.current) deferred.current = true;
-          else if (live()) {
+          if (live() && !gate.defer()) {
             verify(false);
             fail(explain(e));
           }
@@ -972,7 +971,7 @@ function OpenSong(props: Screen<"Song">) {
         generation.current++;
         void edits.flush();
       };
-    }, [id, retry, edits]),
+    }, [id, retry, edits, gate]),
   );
   const save = useCallback(
     async (edit: SongEdit) => {
@@ -1021,7 +1020,9 @@ function OpenSong(props: Screen<"Song">) {
                     : "Checking for changes…"}
             </Txt>
           </View>
-          {!!error && <Button label="Retry" on={() => refresh((n) => n + 1)} />}
+          {deviceUnlinked(error) ? (
+            <Button label="Pair Again" on={() => props.navigation.popTo("Songs", { pairAgain: true })} />
+          ) : !!error && <Button label="Retry" on={() => refresh((n) => n + 1)} />}
         </View>
       )}
       {song && (
