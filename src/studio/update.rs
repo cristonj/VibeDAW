@@ -441,6 +441,7 @@ impl eframe::App for Studio {
         self.score_window(ctx);
         history::show(ctx, self);
         self.palette_window(ctx);
+        self.note_chain_window(ctx);
         self.prompter_ui(ctx);
         self.recording_ui(ctx);
         self.poll_delay(ctx);

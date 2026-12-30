@@ -191,7 +191,7 @@ impl Studio {
         let ppb = (base * scale).clamp(fit, (base * ZOOM_MAX).max(fit));
         scale = ppb / base;
         let w = key + ppb * length;
-        let preview = tools_ui::preview(ui.ctx());
+        let preview = self.note_preview();
         let preview_clip = preview
             .as_ref()
             .and_then(|p| p.tracks.get(self.track)?.clips.get(self.clip?));

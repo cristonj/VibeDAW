@@ -4,6 +4,7 @@ use super::*;
 use testkit::*;
 
 mod arrows;
+mod chains;
 mod clipboard;
 mod drawing;
 mod editing;

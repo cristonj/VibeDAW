@@ -193,16 +193,21 @@ clip_menu
 	Mute clip
 	Start
 tools_menu
+	Accent cycle
 	Arpeggiate
 	Chop
 	Flip time
 	Ghost notes
 	Glue
 	Groove
+	Harmonize
 	Humanize
 	Invert pitch
 	Lengths
+	Note chains
+	Note echo
 	Quantize
+	Rhythm
 	Snap to project key
 	Strum
 	Tap tempo

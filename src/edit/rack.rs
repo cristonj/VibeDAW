@@ -138,30 +138,31 @@ pub fn set_rack_step(
     Ok(Some(j))
 }
 
-/// Clear a line between two beats, then place a hit every `every` steps.
-/// Zero only clears.
+/// Replace one row with a repeating rhythm, or clear it with None.
 pub fn fill_rack_row(
     p: &mut Project,
     row: (usize, u8),
     range: std::ops::Range<f32>,
     step: f32,
-    every: usize,
+    rhythm: Option<chain::Rhythm>,
     velocity: f32,
 ) -> Result<String> {
+    if let Some(r) = rhythm {
+        r.check()?;
+    }
     ensure!(step >= 1. / 64., "Choose a longer step");
     let steps = ((range.end - range.start) / step - 1e-3).ceil().max(0.) as usize;
     for k in 0..steps {
         let beat = range.start + k as f32 * step;
-        let hit = every > 0 && k % every == 0;
+        let hit = rhythm.is_some_and(|r| r.hit(k));
         set_rack_step(p, row, beat, step, None)?;
         if hit {
             set_rack_step(p, row, beat, step, Some(velocity))?;
         }
     }
-    Ok(if every == 0 {
-        "Cleared the row".into()
-    } else {
-        format!("Filled every {every} steps")
+    Ok(match rhythm {
+        None => "Cleared the row".into(),
+        Some(r) => format!("Filled {} hits per {} steps", r.hits, r.steps),
     })
 }
 
@@ -223,13 +224,21 @@ mod tests {
         );
         let c = &p.tracks[0].clips[2];
         assert_eq!((c.start, c.end(), c.notes[0].start), (1., 3., 1.));
-        fill_rack_row(&mut p, row, 0.0..8., 0.25, 4, 0.7).unwrap();
+        fill_rack_row(
+            &mut p,
+            row,
+            0.0..8.,
+            0.25,
+            Some(chain::Rhythm::every(4)),
+            0.7,
+        )
+        .unwrap();
         p.validate().unwrap();
         let hits: Vec<_> = (0..32)
             .filter(|&k| rack_step(&p.tracks[0], 40, k as f32 * 0.25, 0.25).is_some())
             .collect();
         assert_eq!(hits, [0, 4, 8, 12, 16, 20, 24, 28]);
-        fill_rack_row(&mut p, row, 0.0..8., 0.25, 0, 0.7).unwrap();
+        fill_rack_row(&mut p, row, 0.0..8., 0.25, None, 0.7).unwrap();
         assert!(p.tracks[0].clips.iter().all(|c| c.notes.is_empty()));
     }
 }

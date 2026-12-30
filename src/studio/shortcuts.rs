@@ -525,7 +525,7 @@ impl Studio {
         {
             return;
         }
-        if self.palette.open {
+        if self.palette.open || self.note_chain.is_some() {
             return;
         }
         // Beside the arrangement the browser is a panel, and the studio keeps its keys.

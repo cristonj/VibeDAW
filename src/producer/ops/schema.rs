@@ -508,6 +508,35 @@ pub(in crate::producer) enum Op {
     },
 
     // MIDI
+    Rhythm {
+        clips: Pick,
+        hits: u8,
+        steps: u8,
+        #[serde(default)]
+        rotate: u8,
+        #[serde(default = "one")]
+        gate: f32,
+    },
+    Accent {
+        clips: Pick,
+        every: u8,
+        #[serde(default)]
+        offset: u8,
+        gain: f32,
+    },
+    NoteEcho {
+        clips: Pick,
+        repeats: u8,
+        spacing: f32,
+        decay: f32,
+    },
+    Harmonize {
+        clips: Pick,
+        semitones: Option<i16>,
+        degrees: Option<i16>,
+        #[serde(default = "one")]
+        level: f32,
+    },
     Quantize {
         clips: Pick,
         grid: f32,
@@ -719,7 +748,11 @@ impl Op {
             Repair { .. } => "Repairing audio",
             Tune { .. } => "Tuning a performance",
             Stems { .. } => "Separating stems",
-            Quantize { .. }
+            Rhythm { .. }
+            | Accent { .. }
+            | NoteEcho { .. }
+            | Harmonize { .. }
+            | Quantize { .. }
             | Humanize { .. }
             | Transpose { .. }
             | Velocity { .. }

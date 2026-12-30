@@ -198,7 +198,7 @@ pub(crate) fn notice_window(ctx: &Context, id: Id, name: &str, content: impl FnO
 /// close glyph share one midline, independent of the font's leading or the body
 /// layout. `margin` is the space between the row and the window's border. True
 /// when the button is pressed.
-pub(super) fn title_row(ui: &mut Ui, name: &str, margin: f32) -> bool {
+pub(crate) fn title_row(ui: &mut Ui, name: &str, margin: f32) -> bool {
     let width = ui.available_width();
     let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
     // Follow the inside of the window border, including its rounded corners.

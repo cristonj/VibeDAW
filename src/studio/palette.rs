@@ -15,6 +15,7 @@ pub(super) struct Palette {
 enum Go {
     Run(Command),
     Browser,
+    Notes(crate::editor::tools_ui::Recipe),
     Open(Page),
     Thread(usize, u64),
     Project(usize),
@@ -75,6 +76,14 @@ impl Studio {
             also: "samples loops presets browser library",
             go: Go::Browser,
         });
+        for (name, recipe) in self.note_actions() {
+            all.push(Entry {
+                name,
+                note: "Note chain".into(),
+                also: "tools midi notes",
+                go: Go::Notes(recipe),
+            });
+        }
         for page in Page::all() {
             all.push(Entry {
                 name: format!("Settings · {}", page.title()),
@@ -143,6 +152,7 @@ impl Studio {
         match go {
             Go::Run(command) => self.run_command(ctx, command),
             Go::Browser => self.library.open = true,
+            Go::Notes(recipe) => self.open_note_chain(recipe),
             Go::Open(page) => {
                 self.settings_open = true;
                 self.book.page = page;

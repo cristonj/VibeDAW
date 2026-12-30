@@ -25,7 +25,7 @@ mod takes;
 mod tests;
 mod timeline;
 pub(crate) mod tools;
-mod tools_ui;
+pub(crate) mod tools_ui;
 mod wave_paint;
 pub(crate) mod zoom;
 

@@ -151,7 +151,7 @@ impl Lane {
         }
         let p = p.with_clip_rect(r.expand(3.).intersect(ui.clip_rect()));
         p.rect_filled(r, 0., BASE);
-        let preview = tools_ui::preview(ui.ctx());
+        let preview = s.note_preview();
         let c = preview
             .as_ref()
             .and_then(|p| p.tracks.get(s.track)?.clips.get(s.clip?))

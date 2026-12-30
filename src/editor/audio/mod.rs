@@ -132,6 +132,11 @@ fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
             .on_disabled_hover_text("Not available for this processor yet.");
     }
     run(ui, "Detect key and tempo", Tool::Detect);
+    context::submenu(ui, "Extract groove", |ui| {
+        if let Some((id, name, grid)) = super::tools_ui::groove_source(ui, s, false) {
+            s.capture_groove(id, name, grid);
+        }
+    });
 }
 
 impl Studio {

@@ -44,7 +44,7 @@ This page describes the latest work on `main`. See the [release notes](https://g
 ### A complete studio without it
 
 - **An engine that keeps up.** The audio engine is native Rust. Our [stress test](docs/development.md#performance-checks) plays 98,304 notes on 48 channels while making more than 900 edits in eight seconds, with no missing audio frames.
-- **Compose.** Piano roll with [chord labels](docs/guide.md#notes-and-drums), step grid, a rack for every instrument, linked patterns, ghost notes, groove extraction, strum, arpeggiate, humanize, scale tools, and bends and slides for each note. Mix odd meters, tempo ramps and key changes in one song.
+- **Compose.** Piano roll with [chord labels](docs/guide.md#notes-and-drums), step grid, a rack for every instrument, linked patterns, ghost notes, and bends and slides for each note. Save [note chains](docs/guide.md#notes-and-drums) that turn chords into rhythms, add harmonies and echoes, or follow a groove extracted from a recording. Mix odd meters, tempo ramps and key changes in one song.
 - **Tab to complete music.** Write a couple of bars and press **Alt+P** to hear a continuation in your mix. Keep a word, a bar or the whole phrase with **Tab**. For a full arrangement, use **Bars → Build a song from this loop**, listen first and accept the sections together.
 - **Record.** 24-bit takes with a metronome, count-in, punch, loop passes, ratings and comping. Forgot to press Record? **Shift+R** keeps your last MIDI keyboard performance.
 - **Edit audio.** Warp markers, time-stretch, pitch and formant shifts, vocal tuning, noise repair, beat and key detection, transient slicing and stem separation, all on your computer. Turn an instrument or drum recording into editable notes and keep the source audio.

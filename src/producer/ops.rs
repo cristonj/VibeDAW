@@ -7,7 +7,10 @@ use super::*;
 use crate::{
     audio,
     dsp::{analysis, repair, tune},
-    edit::{self, ClipId},
+    edit::{
+        self, ClipId,
+        chain::{Rhythm, Tool},
+    },
     editor::tools,
     files::Sample,
     plugins,
@@ -800,6 +803,61 @@ impl Op {
                     _ => edit::choose_take(p, id, take)?,
                 };
                 format!("{name} · {label}")
+            }
+            Op::Rhythm {
+                clips,
+                hits,
+                steps,
+                rotate,
+                gate,
+            } => on!(clips, Midi, |c| Tool::Rhythm(
+                Rhythm {
+                    hits,
+                    steps,
+                    rotate
+                },
+                gate
+            )
+            .apply(p, c)),
+            Op::Accent {
+                clips,
+                every,
+                offset,
+                gain,
+            } => on!(clips, Midi, |c| Tool::Accent {
+                every,
+                offset,
+                gain
+            }
+            .apply(p, c)),
+            Op::NoteEcho {
+                clips,
+                repeats,
+                spacing,
+                decay,
+            } => on!(clips, Midi, |c| Tool::Echo {
+                repeats,
+                spacing,
+                decay
+            }
+            .apply(p, c)),
+            Op::Harmonize {
+                clips,
+                semitones,
+                degrees,
+                level,
+            } => {
+                let (interval, degrees) = match (semitones, degrees) {
+                    (Some(n), None) => (n, false),
+                    (None, Some(n)) => (n, true),
+                    _ => bail!("Give either semitones or degrees"),
+                };
+                on!(clips, Midi, |c| Tool::Harmonize {
+                    interval,
+                    degrees,
+                    level
+                }
+                .apply(p, c))
             }
             Op::Quantize {
                 clips,

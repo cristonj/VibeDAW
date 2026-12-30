@@ -1,210 +1,69 @@
-//! Shared controls for the piano toolbar and note context menu.
-
+//! Piano roll, drum grid and note context menu share one set of tools.
 use super::*;
-use crate::edit;
+use crate::edit::{
+    self, ClipId,
+    chain::{self, MAX_STEPS, Rhythm, Step, Tool},
+};
+pub(super) use crate::skin::submenu;
 use note_menu::Command;
-#[derive(Clone)]
-pub(super) enum Operation {
-    Quant(f32, f32, bool, f32),
-    Scale(f32),
-    Ramp(f32, f32),
-    Compress(f32, f32),
-    Length(f32, bool),
-    Legato,
-    Short,
-    Transpose(i16, bool),
-    Groove(String, f32),
-    Extract((usize, usize), String, f32),
-    Remove(String),
-    Snap,
-    Tool(Edit),
-}
-pub(super) fn preview(ctx: &Context) -> Option<Project> {
-    if !ctx.input(|i| i.pointer.primary_down()) {
-        ctx.data_mut(|d| d.remove::<Project>(Id::new("tool preview")));
-        return None;
-    }
-    ctx.data(|d| d.get_temp(Id::new("tool preview")))
-}
-impl Studio {
-    fn transformed(&self, op: Operation) -> anyhow::Result<Project> {
-        use Operation::*;
-        let mut p = self.project.clone();
-        match op {
-            Extract(id, name, g) => {
-                anyhow::ensure!(!name.trim().is_empty(), "Name the groove");
-                edit::extract_groove(&mut p, id, &name, g)?;
-                return Ok(p);
-            }
-            Remove(name) => {
-                p.grooves.retain(|g| g.name != name);
-                return Ok(p);
-            }
-            _ => {}
-        }
-        let primary = (self.track, self.clip.unwrap());
-        let ids: Vec<_> = if self.clips_selected.len() > 1 {
-            self.clips_selected
-                .iter()
-                .copied()
-                .filter(|&(i, j)| p.tracks[i].clips[j].sample.is_none())
-                .collect()
-        } else {
-            vec![primary]
-        };
-        let mut left = Vec::new();
-        let mut original_indices = Vec::new();
-        if ids.len() == 1 && self.note.is_some() {
-            let c = &mut p.tracks[primary.0].clips[primary.1];
-            let mut take = vec![false; c.notes.len()];
-            original_indices = self.note_indices();
-            for &i in &original_indices {
-                take[i] = true;
-            }
-            let mut i = 0;
-            c.notes.retain(|n| {
-                let keep = take[i];
-                i += 1;
-                if !keep {
-                    left.push(*n);
-                }
-                keep
-            });
-        }
-        match op {
-            Quant(grid, v, false, 0.) => edit::piano_edit(
-                &mut p,
-                &ids,
-                Edit::Quantize {
-                    grid,
-                    percent: (v * 100.).round() as u8,
-                },
-            )?,
-            Quant(g, v, e, w) => edit::quantize(&mut p, &ids, g, v, e, w)?,
-            Scale(v) => edit::velocity(&mut p, &ids, edit::Velocity::Scale(v))?,
-            Ramp(a, b) => edit::velocity(&mut p, &ids, edit::Velocity::Ramp(a, b))?,
-            Compress(threshold, ratio) => {
-                edit::velocity(&mut p, &ids, edit::Velocity::Compress { threshold, ratio })?
-            }
-            Length(v, fixed) => edit::note_length(
-                &mut p,
-                &ids,
-                if fixed {
-                    edit::Length::Fixed(v)
-                } else {
-                    edit::Length::Scale(v)
-                },
-            )?,
-            Legato => edit::note_length(&mut p, &ids, edit::Length::Legato)?,
-            Short => edit::note_length(&mut p, &ids, edit::Length::Staccato)?,
-            Transpose(n, d) => edit::transpose(&mut p, &ids, n, d)?,
-            Groove(name, v) => edit::apply_groove(&mut p, &ids, &name, v)?,
-            Tool(e) => edit::piano_edit(&mut p, &ids, e)?,
-            Snap if p.keys.is_empty() => {
-                let mask = tools::scale(p.key_at(0.))
-                    .ok_or_else(|| anyhow::anyhow!("Set a song key first"))?;
-                edit::piano_edit(&mut p, &ids, Edit::Snap(mask))?
-            }
-            Snap => {
-                for (i, j) in ids {
-                    let c = &mut p.tracks[i].clips[j];
-                    for n in &mut c.notes {
-                        if let Some(mask) = tools::scale(self.project.key_at(c.start + n.start)) {
-                            n.pitch = (0..128u8)
-                                .filter(|k| mask[*k as usize % 12])
-                                .min_by_key(|k| k.abs_diff(n.pitch))
-                                .unwrap_or(n.pitch);
-                        }
-                    }
-                }
-                String::new()
-            }
-            _ => unreachable!(),
-        };
-        if !left.is_empty() {
-            let c = &mut p.tracks[primary.0].clips[primary.1];
-            if c.notes.len() == original_indices.len() {
-                let mut notes = self.selected().unwrap().notes.clone();
-                for (i, n) in original_indices.into_iter().zip(c.notes.iter()) {
-                    notes[i] = *n;
-                }
-                c.notes = notes;
-            } else {
-                c.notes.extend(left);
-            }
-        }
-        p.validate()?;
-        Ok(p)
-    }
-    pub(super) fn advanced(&mut self, op: Operation) {
-        let structural = matches!(
-            op,
-            Operation::Tool(Edit::Chop(_) | Edit::Glue | Edit::Arpeggiate { .. })
-        );
-        match self.transformed(op) {
-            Ok(p) => {
-                self.project = p;
-                if structural {
-                    self.note = None;
-                    self.notes_selected.clear();
-                }
-            }
-            Err(e) => self.status = e.to_string(),
-        }
-    }
-}
+use tools::Direction;
 
-use tools::{Direction, Edit};
+mod panel;
+mod presets;
+pub(crate) use panel::Panel;
+pub(super) use panel::settings::rhythm_controls;
+pub(crate) use presets::Library;
 
 const GHOST_NOTES_ID: &str = "roll-ghost-notes";
-
-#[derive(Clone)]
-struct Settings {
-    strength: u8,
-    timing: f32,
-    velocity: f32,
-    seed: u32,
-    spacing: f32,
-    direction: Direction,
-    rate: f32,
-    parts: u8,
-    grid: f32,
-    ends: bool,
-    swing: f32,
-    scale: f32,
-    a: f32,
-    b: f32,
-    ratio: f32,
-    fixed: f32,
-    degree: i16,
-    name: String,
-    groove: String,
+pub(super) fn ghost_notes(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(Id::new(GHOST_NOTES_ID)).unwrap_or(false))
 }
 
-impl Default for Settings {
-    fn default() -> Self {
+#[derive(Clone)]
+pub(crate) struct Recipe {
+    pub name: String,
+    steps: Vec<Step>,
+}
+
+impl Recipe {
+    fn single(tool: Tool) -> Self {
         Self {
-            strength: 100,
-            timing: 0.02,
-            velocity: 0.08,
-            seed: 1,
-            spacing: 0.04,
-            direction: Direction::Up,
-            rate: 0.25,
-            parts: 2,
-            grid: 0.,
-            ends: false,
-            swing: 0.,
-            scale: 1.,
-            a: 0.4,
-            b: 1.,
-            ratio: 2.,
-            fixed: 0.5,
-            degree: 1,
-            name: "Pocket".into(),
-            groove: String::new(),
+            name: String::new(),
+            steps: vec![tool.into()],
         }
     }
+}
+
+fn accent() -> Tool {
+    Tool::Accent {
+        every: 4,
+        offset: 0,
+        gain: 1.3,
+    }
+}
+fn harmony() -> Tool {
+    Tool::Harmonize {
+        interval: 7,
+        degrees: false,
+        level: 0.7,
+    }
+}
+fn echo() -> Tool {
+    Tool::Echo {
+        repeats: 2,
+        spacing: 0.5,
+        decay: 0.6,
+    }
+}
+fn humanize() -> Tool {
+    Tool::Humanize {
+        beats: 0.02,
+        velocity: 0.08,
+        seed: 1,
+    }
+}
+fn rhythm() -> Tool {
+    Tool::Rhythm(Rhythm::default(), 0.75)
 }
 
 impl Studio {
@@ -224,321 +83,305 @@ impl Studio {
             });
     }
 
-    pub(super) fn apply_tool(&mut self, edit: Edit) {
+    fn note_targets(&self) -> Vec<ClipId> {
+        let Some(j) = self.clip else { return vec![] };
+        let mut ids = vec![(self.track, j)];
         if self.clips_selected.len() > 1 {
-            self.advanced(Operation::Tool(edit));
-            return;
+            ids.extend(
+                self.clips_selected
+                    .iter()
+                    .copied()
+                    .filter(|&id| id != (self.track, j)),
+            );
         }
-        if let Some(clip) = self.selected() {
-            let indices = self.note_indices();
-            match tools::apply(clip, &indices, &self.project.meter, edit) {
-                Ok(notes) if notes.as_slice() != clip.notes.as_slice() => {
-                    self.selected_mut().unwrap().notes = notes.into();
-                    self.notes_selected.clear();
-                    self.note = None;
-                }
-                Err(message) => self.status = message.into(),
-                _ => {}
+        ids.retain(|&(i, j)| {
+            self.project
+                .tracks
+                .get(i)
+                .and_then(|t| t.clips.get(j))
+                .is_some_and(|c| c.sample.is_none())
+        });
+        ids
+    }
+
+    fn melodic_tools(&self) -> bool {
+        !self
+            .note_targets()
+            .iter()
+            .any(|&(i, _)| self.project.tracks[i].sound == Sound::Drums)
+    }
+
+    fn tools(&self) -> Vec<Tool> {
+        let mut tools = vec![
+            rhythm(),
+            accent(),
+            echo(),
+            harmony(),
+            Tool::Quantize {
+                grid: self.snap.step(),
+                strength: 1.,
+                ends: false,
+                swing: 0.,
+            },
+            humanize(),
+            Tool::Strum(0.04),
+            Tool::Arpeggiate(Direction::Up, 0.25),
+            Tool::Chop(2),
+            Tool::Scale(1.),
+            Tool::Ramp(0.4, 1.),
+            Tool::Compress(0.4, 2.),
+            Tool::Length(1.),
+            Tool::Fixed(0.5),
+            Tool::Legato,
+            Tool::Short,
+            Tool::Transpose(1, false),
+            Tool::Snap,
+            Tool::Glue,
+            Tool::Reverse,
+            Tool::Invert,
+        ];
+        if !self.melodic_tools() {
+            tools.retain(|t| !t.melodic());
+        }
+        tools
+            .into_iter()
+            .map(|t| self.note_presets.previous(t))
+            .collect()
+    }
+
+    fn starters(&self) -> Vec<Recipe> {
+        let mut all = vec![
+            ("Three in eight", vec![rhythm(), accent(), humanize()]),
+            (
+                "Loose pocket",
+                vec![
+                    Tool::Quantize {
+                        grid: 0.25,
+                        strength: 0.8,
+                        ends: false,
+                        swing: 0.35,
+                    },
+                    humanize(),
+                ],
+            ),
+        ];
+        if self.melodic_tools() {
+            all.push((
+                "Rolling chords",
+                vec![
+                    Tool::Arpeggiate(Direction::UpDown, 0.25),
+                    accent(),
+                    Tool::Length(0.75),
+                ],
+            ));
+            all.push(("Echoing fifths", vec![harmony(), Tool::Strum(0.04), echo()]));
+        }
+        all.into_iter()
+            .map(|(name, tools)| Recipe {
+                name: name.into(),
+                steps: tools.into_iter().map(Step::from).collect(),
+            })
+            .collect()
+    }
+
+    fn chains(&self) -> Vec<Recipe> {
+        let mut all: Vec<_> = self
+            .note_presets
+            .chains()
+            .iter()
+            .map(|(name, steps)| Recipe {
+                name: name.clone(),
+                steps: steps.clone(),
+            })
+            .collect();
+        all.extend(self.starters());
+        all
+    }
+
+    /// Entries that open on the actual current clip, ahead of the guide's "Show" entries.
+    pub(crate) fn note_actions(&self) -> Vec<(String, Recipe)> {
+        if self.selected().is_none_or(|c| c.sample.is_some()) {
+            return vec![];
+        }
+        let mut entries: Vec<_> = self
+            .chains()
+            .into_iter()
+            .map(|r| (r.name.clone(), r))
+            .collect();
+        if !self.note_presets.last().is_empty() {
+            entries.push(("Last note chain".into(), self.last_chain()));
+        }
+        entries.extend(
+            self.tools()
+                .into_iter()
+                .map(|tool| (tool.name().into(), Recipe::single(tool))),
+        );
+        entries
+    }
+
+    fn last_chain(&self) -> Recipe {
+        Recipe {
+            name: String::new(),
+            steps: self.note_presets.last().to_vec(),
+        }
+    }
+
+    pub(super) fn quick_tool(&mut self, tool: Tool) {
+        let ids = self.note_targets();
+        let selection = (ids.len() == 1 && self.note.is_some()).then(|| self.note_indices());
+        match chain::run(&self.project, &ids, selection.as_deref(), &[tool.into()]) {
+            Ok(draft) => self.commit_notes(draft),
+            Err(e) => self.status = format!("{e:#}"),
+        }
+    }
+
+    fn commit_notes(&mut self, draft: chain::Draft) {
+        self.project = draft.song;
+        if let Some(indices) = draft.selected {
+            self.note = indices.first().copied();
+            self.notes_selected = indices.into_iter().collect();
+        } else {
+            self.notes_selected.clear();
+            self.note = None;
+        }
+    }
+
+    pub(super) fn capture_groove(&mut self, id: ClipId, name: String, grid: f32) {
+        let mut p = self.project.clone();
+        let result = edit::extract_groove(&mut p, id, name.trim(), grid);
+        match result {
+            Ok(label) => {
+                self.project = p;
+                self.status = label;
             }
+            Err(e) => self.status = e.to_string(),
         }
     }
 }
 
-pub(super) use crate::skin::submenu;
+fn start(ui: &mut Ui, label: &str, recipe: Recipe, out: &mut Option<Command>) {
+    if ui
+        .add(InkButton::new(label.to_owned()).truncate())
+        .clicked()
+    {
+        *out = Some(Command::Chain(recipe));
+        ui.close();
+    }
+}
+
+fn quick(ui: &mut Ui, name: &str, tool: Tool, out: &mut Option<Command>) {
+    if ui.ink_button(name.to_owned()).clicked() {
+        *out = Some(Command::Quick(tool));
+        ui.close();
+    }
+}
 
 pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) {
-    let id = Id::new("piano-tool-settings");
-    let mut s = ui
-        .data_mut(|d| d.get_temp::<Settings>(id))
-        .unwrap_or_default();
-    let mut action = None;
-    if !studio.project.grooves.iter().any(|g| g.name == s.groove) {
-        s.groove = studio
-            .project
-            .grooves
-            .first()
-            .map_or_else(String::new, |g| g.name.clone());
-    }
-    use Operation::*;
-    if s.grid == 0. {
-        s.grid = studio.snap.step();
-    }
-    macro_rules! live {
-        ($ui:ident,$widget:expr,$op:expr) => {{
-            let hit = $ui.add($widget);
-            if hit.dragged()
-                && let Ok(p) = studio.transformed($op)
-            {
-                $ui.data_mut(|d| d.insert_temp(Id::new("tool preview"), p));
-            }
-            if hit.drag_stopped() {
-                *out = Some(Command::Advanced($op));
-                $ui.close();
-            }
-        }};
-    }
-    macro_rules! run {
-        ($ui:ident,$name:expr,$op:expr) => {
-            if $ui.ink_button($name).clicked() {
-                *out = Some(Command::Advanced($op));
-                $ui.close();
-            }
-        };
-    }
-
-    let mut ghosts = ghost_notes(ui.ctx());
-    if tick(ui, &mut ghosts, "Ghost notes").changed() {
-        ui.data_mut(|d| d.insert_temp(Id::new(GHOST_NOTES_ID), ghosts));
-    }
-    if studio.clips_selected.len() > 1 {
-        ui.label(format!("{} selected clips", studio.clips_selected.len()));
+    ui.set_min_width(188.);
+    ui.spacing_mut().item_spacing.y = 2.;
+    ui.spacing_mut().interact_size.y = 23.;
+    let melodic = studio.melodic_tools();
+    let ids = studio.note_targets();
+    if ids.len() > 1 {
+        ui.label(format!("{} MIDI clips", ids.len()));
     } else if studio.note.is_some() {
         if ui.ink_button("Selection · Use whole clip").clicked() {
             *out = Some(Command::Clear);
         }
     } else {
-        ui.label("Whole clip");
+        label(ui, "Whole clip");
     }
-    ui.separator();
-    submenu(ui, "Quantize", |ui| {
-        menu::step_menu(ui, &mut s.grid);
-        tick(ui, &mut s.ends, "Quantize ends");
-        live!(
+    submenu(ui, "Note chains", |ui| {
+        ui.set_width(218.);
+        start(
             ui,
-            Slider::new(&mut s.strength, 0..=100).text("Strength %"),
-            Quant(s.grid, s.strength as f32 / 100., s.ends, s.swing)
+            "New chain…",
+            Recipe {
+                name: String::new(),
+                steps: vec![],
+            },
+            out,
         );
-        live!(
-            ui,
-            Slider::new(&mut s.swing, 0.0..=1.).text("Swing"),
-            Quant(s.grid, s.strength as f32 / 100., s.ends, s.swing)
-        );
-        run!(
-            ui,
-            "Apply to grid",
-            Quant(s.grid, s.strength as f32 / 100., s.ends, s.swing)
-        );
-    });
-    submenu(ui, "Groove", |ui| {
-        menu::step_menu(ui, &mut s.grid);
-        ui.add(input_box(TextEdit::singleline(&mut s.name), false));
-        run!(
-            ui,
-            "Extract from this clip",
-            Extract((studio.track, studio.clip.unwrap()), s.name.clone(), s.grid)
-        );
-        submenu(ui, "Extract from audio", |ui| {
-            if !studio
-                .project
-                .tracks
-                .iter()
-                .any(|t| t.clips.iter().any(|c| c.sample.is_some()))
-            {
-                ui.label("Import an audio clip first");
-            }
-            ScrollArea::vertical().max_height(190.).show(ui, |ui| {
-                for (i, t) in studio.project.tracks.iter().enumerate() {
-                    for (j, c) in t
-                        .clips
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, c)| c.sample.is_some())
-                    {
-                        run!(
-                            ui,
-                            format!("{} / {}", t.name, c.name),
-                            Extract((i, j), s.name.clone(), s.grid)
-                        );
+        if !studio.note_presets.last().is_empty() {
+            start(ui, "Last note chain", studio.last_chain(), out);
+        }
+        ScrollArea::vertical().max_height(235.).show(ui, |ui| {
+            ui.vertical_centered_justified(|ui| {
+                for (i, r) in studio.chains().into_iter().enumerate() {
+                    if i == 0 && !studio.note_presets.chains().is_empty() {
+                        label(ui, "Saved");
                     }
+                    if i == studio.note_presets.chains().len() {
+                        label(ui, "Examples");
+                    }
+                    let name = r.name.clone();
+                    start(ui, &name, r, out);
                 }
             });
         });
-        ScrollArea::vertical().max_height(140.).show(ui, |ui| {
-            for g in &studio.project.grooves {
-                ui.horizontal(|ui| {
-                    ui.ink_selectable_value(&mut s.groove, g.name.clone(), &g.name);
-                    run!(ui, "Remove", Remove(g.name.clone()));
+    });
+    let tools = studio.tools();
+    for t in &tools {
+        if matches!(
+            t,
+            Tool::Rhythm(..) | Tool::Accent { .. } | Tool::Echo { .. } | Tool::Harmonize { .. }
+        ) {
+            start(ui, t.name(), Recipe::single(t.clone()), out);
+        }
+    }
+    ui.separator();
+    let open = |ui: &mut Ui, t: &Tool, out: &mut Option<Command>| {
+        start(ui, t.name(), Recipe::single(t.clone()), out)
+    };
+    for t in &tools {
+        match t {
+            Tool::Quantize { .. } => {
+                open(ui, t, out);
+                submenu(ui, "Groove", |ui| grooves(ui, studio, out));
+                submenu(ui, "Velocity", |ui| {
+                    for t in &tools {
+                        if matches!(t, Tool::Scale(_) | Tool::Ramp(..) | Tool::Compress(..)) {
+                            open(ui, t, out);
+                        }
+                    }
+                });
+                submenu(ui, "Lengths", |ui| {
+                    for t in &tools {
+                        match t {
+                            Tool::Length(_) | Tool::Fixed(_) => open(ui, t, out),
+                            Tool::Legato | Tool::Short => quick(ui, t.name(), t.clone(), out),
+                            _ => {}
+                        }
+                    }
                 });
             }
-        });
-        if !s.groove.is_empty() {
-            live!(
-                ui,
-                Slider::new(&mut s.strength, 0..=100).text("Strength %"),
-                Groove(s.groove.clone(), s.strength as f32 / 100.)
-            );
-            run!(
-                ui,
-                "Apply groove",
-                Groove(s.groove.clone(), s.strength as f32 / 100.)
-            );
-        }
-    });
-    submenu(ui, "Velocity", |ui| {
-        live!(
-            ui,
-            Slider::new(&mut s.scale, 0.0..=2.).text("Scale"),
-            Scale(s.scale)
-        );
-        run!(ui, "Scale", Scale(s.scale));
-        live!(
-            ui,
-            Slider::new(&mut s.a, 0.0..=1.).text("Start"),
-            Ramp(s.a, s.b)
-        );
-        live!(
-            ui,
-            Slider::new(&mut s.b, 0.0..=1.).text("End"),
-            Ramp(s.a, s.b)
-        );
-        run!(ui, "Ramp", Ramp(s.a, s.b));
-        live!(
-            ui,
-            Slider::new(&mut s.a, 0.0..=1.).text("Threshold"),
-            Compress(s.a, s.ratio)
-        );
-        live!(
-            ui,
-            Slider::new(&mut s.ratio, 1.0..=12.).text("Ratio"),
-            Compress(s.a, s.ratio)
-        );
-        run!(ui, "Compress", Compress(s.a, s.ratio));
-    });
-    submenu(ui, "Lengths", |ui| {
-        live!(
-            ui,
-            Slider::new(&mut s.scale, 0.01..=4.).text("Scale"),
-            Length(s.scale, false)
-        );
-        run!(ui, "Scale", Length(s.scale, false));
-        live!(
-            ui,
-            Slider::new(&mut s.fixed, 0.03125..=4.)
-                .custom_formatter(|v, _| super::Snap::length_label(v))
-                .custom_parser(super::Snap::read_length)
-                .text("Length"),
-            Length(s.fixed, true)
-        );
-        run!(ui, "Fixed", Length(s.fixed, true));
-        run!(ui, "Legato", Legato);
-        run!(ui, "Staccato", Short);
-    });
-    submenu(ui, "Transpose", |ui| {
-        for n in [-12, -1, 1, 12] {
-            run!(
-                ui,
-                format!(
-                    "{n:+} {}",
-                    if n == 1 || n == -1 {
+            Tool::Transpose(..) => submenu(ui, "Transpose", |ui| {
+                for n in [-12, -1, 1, 12] {
+                    let unit = if n == 1 || n == -1 {
                         "semitone"
                     } else {
                         "semitones"
-                    }
-                ),
-                Transpose(n, false)
-            );
+                    };
+                    quick(ui, &format!("{n:+} {unit}"), Tool::Transpose(n, false), out);
+                }
+                start(ui, "Semitones or degrees…", Recipe::single(t.clone()), out);
+            }),
+            Tool::Humanize { .. } | Tool::Strum(_) | Tool::Arpeggiate(..) | Tool::Chop(_) => {
+                open(ui, t, out)
+            }
+            Tool::Glue | Tool::Reverse | Tool::Invert | Tool::Snap => {
+                quick(ui, t.name(), t.clone(), out)
+            }
+            _ => {}
         }
-        live!(
-            ui,
-            Slider::new(&mut s.degree, -14..=14).text("Scale degrees"),
-            Transpose(s.degree, true)
-        );
-        run!(ui, "By degree", Transpose(s.degree, true));
-    });
-    submenu(ui, "Humanize", |ui| {
-        live!(
-            ui,
-            Slider::new(&mut s.timing, 0.0..=0.25).text("Timing ± beats"),
-            Tool(Edit::Humanize {
-                beats: s.timing,
-                velocity: s.velocity,
-                seed: s.seed
-            })
-        );
-        live!(
-            ui,
-            Slider::new(&mut s.velocity, 0.0..=1.).text("Velocity ±"),
-            Tool(Edit::Humanize {
-                beats: s.timing,
-                velocity: s.velocity,
-                seed: s.seed
-            })
-        );
-        ui.add(DragValue::new(&mut s.seed).prefix("Seed "));
-        if ui.ink_button("Apply").clicked() {
-            action = Some(Edit::Humanize {
-                beats: s.timing,
-                velocity: s.velocity,
-                seed: s.seed,
-            });
-        }
-    });
-    submenu(ui, "Strum", |ui| {
-        live!(
-            ui,
-            Slider::new(&mut s.spacing, -0.25..=0.25).text("Beats per note"),
-            Tool(Edit::Strum { spacing: s.spacing })
-        );
-        ui.label("Negative starts at the top");
-        if ui.ink_button("Apply").clicked() {
-            action = Some(Edit::Strum { spacing: s.spacing });
-        }
-    });
-    submenu(ui, "Arpeggiate", |ui| {
-        for (d, name) in [
-            (Direction::Up, "Up"),
-            (Direction::Down, "Down"),
-            (Direction::UpDown, "Up-down"),
-        ] {
-            ui.ink_selectable_value(&mut s.direction, d, name);
-        }
-        live!(
-            ui,
-            Slider::new(&mut s.rate, 0.0625..=2.)
-                .step_by(0.0625)
-                .custom_formatter(|v, _| super::Snap::length_label(v))
-                .custom_parser(super::Snap::read_length)
-                .text("Step"),
-            Tool(Edit::Arpeggiate {
-                direction: s.direction,
-                rate: s.rate
-            })
-        );
-        if ui.ink_button("Apply").clicked() {
-            action = Some(Edit::Arpeggiate {
-                direction: s.direction,
-                rate: s.rate,
-            });
-        }
-    });
-    submenu(ui, "Chop", |ui| {
-        live!(
-            ui,
-            Slider::new(&mut s.parts, 2..=32).text("Steps"),
-            Tool(Edit::Chop(s.parts))
-        );
-        if ui.ink_button("Apply").clicked() {
-            action = Some(Edit::Chop(s.parts));
-        }
-    });
-    for (name, edit) in [
-        ("Glue", Edit::Glue),
-        ("Flip time", Edit::Reverse),
-        ("Invert pitch", Edit::Invert),
-    ] {
-        if ui.ink_button(name).clicked() {
-            action = Some(edit);
-        }
-    }
-    if !studio.project.keys.is_empty() || tools::scale(&studio.project.key).is_some() {
-        if ui.ink_button("Snap to project key").clicked() {
-            *out = Some(Command::Advanced(Snap));
-            ui.close();
-        }
-    } else {
-        ui.label("Set a song key to snap");
     }
     ui.separator();
+    if melodic {
+        let mut ghosts = ghost_notes(ui.ctx());
+        if tick(ui, &mut ghosts, "Ghost notes").changed() {
+            ui.data_mut(|d| d.insert_temp(Id::new(GHOST_NOTES_ID), ghosts));
+        }
+    }
     if ui
         .ink_button(format!(
             "Tap tempo · {:.1} BPM",
@@ -548,42 +391,87 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     {
         *out = Some(Command::Tap);
     }
-    ui.data_mut(|d| d.insert_temp(id, s));
-    if let Some(edit) = action {
-        *out = Some(Command::Tool(edit));
-        ui.close();
+}
+
+fn grooves(ui: &mut Ui, s: &Studio, out: &mut Option<Command>) {
+    if !s.project.grooves.is_empty() {
+        ScrollArea::vertical().max_height(150.).show(ui, |ui| {
+            for g in &s.project.grooves {
+                ui.horizontal(|ui| {
+                    ui.set_width(255.);
+                    ui.allocate_ui(vec2(172., 26.), |ui| {
+                        start(
+                            ui,
+                            &g.name,
+                            Recipe::single(Tool::Groove(g.clone(), 1.)),
+                            out,
+                        );
+                    });
+                    if ui.ink_button("Remove").clicked() {
+                        *out = Some(Command::RemoveGroove(g.name.clone()));
+                        ui.close();
+                    }
+                });
+            }
+        });
+        ui.separator();
+    }
+    if let Some((id, name, grid)) = groove_source(ui, s, true) {
+        *out = Some(Command::Extract(id, name, grid));
     }
 }
 
-pub(super) fn ghost_notes(ctx: &Context) -> bool {
-    ctx.data(|d| d.get_temp(Id::new(GHOST_NOTES_ID)).unwrap_or(false))
-}
-
-#[test]
-fn preview_preserves_source_and_scopes_tools() {
-    let mut s = Studio::new(&eframe::CreationContext::_new_kittest(Context::default()));
-    let mut c = Clip::new("Part", 0., 4.);
-    c.add(61, 0., 0.5, 0.8);
-    c.add(61, 2., 0.5, 0.5);
-    s.project.tracks[0].clips = vec![c.clone(), Clip::new("Second", 4., 4.)].into();
-    s.project.tracks[0].clips[1].add(60, 0., 0.5, 1.);
-    s.project.key = "C major".into();
-    s.project.keys = vec![KeyChange {
-        beat: 1.,
-        key: "D major".into(),
-    }]
-    .into();
-    s.select(0, Some(0));
-    let snap = s.transformed(Operation::Snap).unwrap();
-    assert_eq!(snap.tracks[0].clips[0].notes[0].pitch, 60);
-    assert_eq!(snap.tracks[0].clips[0].notes[1].pitch, 61);
-    s.note = Some(1);
-    let preview = s.transformed(Operation::Scale(0.5)).unwrap();
-    assert_eq!(s.selected().unwrap(), &c);
-    assert_eq!(preview.tracks[0].clips[0].notes[1].velocity, 0.25);
-    assert_eq!(preview.tracks[0].clips[0].notes[0].velocity, 0.8);
-    s.clips_selected.extend([(0, 0), (0, 1)]);
-    s.advanced(Operation::Transpose(12, false));
-    assert_eq!(s.selected().unwrap().notes[0].pitch, 73);
-    assert_eq!(s.project.tracks[0].clips[1].notes[0].pitch, 72);
+/// The same capture options are available directly on a recording.
+pub(super) fn groove_source(
+    ui: &mut Ui,
+    s: &Studio,
+    audio_list: bool,
+) -> Option<(ClipId, String, f32)> {
+    let key = Id::new("groove capture");
+    let (mut name, mut grid) = ui
+        .data(|d| d.get_temp::<(String, f32)>(key))
+        .unwrap_or_else(|| ("Pocket".into(), s.snap.step().clamp(0.03125, 4.)));
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        field(ui, &mut name, 142., 48);
+        menu::step_menu(ui, &mut grid);
+    });
+    let replaces = s.project.grooves.iter().any(|g| g.name == name.trim());
+    let caption = if replaces {
+        "Replace from this clip"
+    } else {
+        "Extract from this clip"
+    };
+    ui.add_enabled_ui(!name.trim().is_empty(), |ui| {
+        if ui.ink_button(caption).clicked() {
+            picked = s.clip.map(|j| (s.track, j));
+            ui.close();
+        }
+        if audio_list {
+            submenu(ui, "Extract from audio", |ui| {
+                ScrollArea::vertical().max_height(190.).show(ui, |ui| {
+                    let mut any = false;
+                    for (i, t) in s.project.tracks.iter().enumerate() {
+                        for (j, c) in t
+                            .clips
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, c)| c.sample.is_some())
+                        {
+                            any = true;
+                            if ui.ink_button(format!("{} / {}", t.name, c.name)).clicked() {
+                                picked = Some((i, j));
+                                ui.close();
+                            }
+                        }
+                    }
+                    if !any {
+                        label(ui, "Import an audio clip first");
+                    }
+                });
+            });
+        }
+    });
+    ui.data_mut(|d| d.insert_temp(key, (name.clone(), grid)));
+    picked.map(|id| (id, name, grid))
 }

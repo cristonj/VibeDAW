@@ -136,6 +136,34 @@ fn every_operation_is_documented_and_no_other() {
 }
 
 #[test]
+fn note_tools_feed_the_next_edit() -> Result<()> {
+    let p = song();
+    let q = run(
+        &p,
+        json!([
+            {"op":"notes","track":0,"clip":0,"notes":[[60,0,2,0.5]]},
+            {"op":"rhythm","clips":[[0,0]],"hits":2,"steps":4,"gate":0.5},
+            {"op":"harmonize","clips":[[0,0]],"semitones":7,"level":0.8},
+            {"op":"accent","clips":[[0,0]],"every":2,"gain":2},
+            {"op":"note_echo","clips":[[0,0]],"repeats":1,"spacing":0.25,"decay":0.5}
+        ]),
+    )?;
+    let notes = &q.tracks[0].clips[0].notes;
+    assert_eq!(notes.len(), 8);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.pitch == 67 && n.start == 0.25 && n.velocity == 0.4)
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.pitch == 60 && n.start == 1. && n.velocity == 0.5)
+    );
+    Ok(())
+}
+
+#[test]
 fn musical_edits_apply() -> Result<()> {
     let p = song();
     let q = run(

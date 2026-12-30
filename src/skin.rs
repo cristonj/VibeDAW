@@ -7,6 +7,7 @@ mod hardware;
 mod legal;
 mod light;
 mod names;
+pub(crate) mod parameters;
 mod theme;
 mod widgets;
 pub use action::*;

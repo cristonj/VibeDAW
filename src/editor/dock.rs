@@ -127,7 +127,7 @@ impl Studio {
                         return;
                     }
                     if self.dock == Dock::Editor && self.selected().is_some() {
-                        if !matches!(sound, Some(Sound::Drums | Sound::Audio)) {
+                        if sound != Some(Sound::Audio) {
                             self.piano_tools(ui);
                         }
                         if control(
