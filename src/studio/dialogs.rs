@@ -198,7 +198,7 @@ pub(crate) fn notice_window(ctx: &Context, id: Id, name: &str, content: impl FnO
 /// close glyph share one midline, independent of the font's leading or the body
 /// layout. `margin` is the space between the row and the window's border. True
 /// when the button is pressed.
-pub(super) fn title_row(ui: &mut Ui, name: &str, margin: f32) -> bool {
+pub(crate) fn title_row(ui: &mut Ui, name: &str, margin: f32) -> bool {
     let width = ui.available_width();
     let (header, _) = ui.allocate_exact_size(vec2(width, 48.), Sense::hover());
     // Follow the inside of the window border, including its rounded corners.
@@ -225,7 +225,16 @@ pub(super) fn title_row(ui: &mut Ui, name: &str, margin: f32) -> bool {
     let close = Rect::from_center_size(header.right_center() - vec2(15., 0.), vec2(30., 30.));
     let hit = ui.interact(close, ui.id().with("dismiss"), Sense::click());
     let p = ui.painter();
-    centered_text(p, header.center(), name, bold(17.), FG);
+    let name = crate::language::tr(name);
+    let mut font = FontId::new(21., FontFamily::Name("heading".into()));
+    // Leave matching space at the left and right for a truly centered title.
+    let room = (width - 76.).max(1.);
+    let measured = p.layout_no_wrap(name.into(), font.clone(), FG).size().x;
+    if measured > room {
+        font.size = (font.size * room / measured).max(14.);
+    }
+    let title_painter = p.with_clip_rect(header.shrink2(vec2(34., 0.)));
+    centered_text(&title_painter, header.center(), name, font, FG);
     let face = quiet_face(p, close, &hit, false);
     let ink = if hit.hovered() { FG } else { DIM };
     icon(p, face.center(), Icon::Close, ink);

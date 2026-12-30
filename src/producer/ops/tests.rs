@@ -136,6 +136,99 @@ fn every_operation_is_documented_and_no_other() {
 }
 
 #[test]
+fn linked_harmonies_must_agree_across_keys() -> Result<()> {
+    let mut p = song();
+    p.key = "C major".into();
+    p.keys.push(KeyChange {
+        beat: 4.,
+        key: "C minor".into(),
+    });
+    edit::link(&mut p, &[(0, 0), (0, 1)])?;
+    let before = p.clone();
+    let edit = json!([{"op":"harmonize","clips":[[0,0],[0,1]],"degrees":2}]);
+    let e = run(&p, edit.clone()).unwrap_err();
+    assert!(format!("{e:#}").contains("Linked copies"), "{e:#}");
+    let split = json!([
+        {"op":"harmonize","clips":[[0,0]],"degrees":2},
+        {"op":"harmonize","clips":[[0,1]],"degrees":2}
+    ]);
+    let e = run(&p, split).unwrap_err();
+    assert!(format!("{e:#}").contains("Linked copies"), "{e:#}");
+    assert_eq!(p, before);
+    p.keys.clear();
+    let q = run(&p, edit)?;
+    assert_eq!(q.tracks[0].clips[0].notes, q.tracks[0].clips[1].notes);
+    assert_eq!(q.tracks[0].clips[0].notes[1].pitch, 64);
+    Ok(())
+}
+
+#[test]
+fn cue_checks_linked_copies_that_appear_mid_batch() -> Result<()> {
+    let mut p = song();
+    p.key = "C major".into();
+    p.keys.push(KeyChange {
+        beat: 8.,
+        key: "C minor".into(),
+    });
+    edit::link(&mut p, &[(0, 0), (0, 1)])?;
+    let repeat = json!({"op":"repeat","track":0,"clip":1,"count":1});
+    let first = json!({"op":"harmonize","clips":[[0,0]],"degrees":2});
+    let new = json!({"op":"harmonize","clips":[[0,2]],"degrees":2});
+    let bad = run(&p, json!([repeat, first, new])).unwrap_err();
+    assert!(format!("{bad:#}").contains("Linked copies"), "{bad:#}");
+    let q = run(&p, json!([repeat, new]))?;
+    assert_eq!(q.tracks[0].clips.len(), 3);
+    for c in &q.tracks[0].clips {
+        assert_eq!(c.notes, q.tracks[0].clips[2].notes);
+        assert_eq!(c.notes[1].pitch, 63);
+    }
+
+    // The new group need not have existed anywhere in the input song.
+    let mut p = song();
+    p.key = "C major".into();
+    p.keys.push(KeyChange {
+        beat: 8.,
+        key: "C minor".into(),
+    });
+    let link = json!({"op":"clip_link","clips":[[0,0],[0,2]]});
+    let bad = run(&p, json!([repeat, link, first, new])).unwrap_err();
+    assert!(format!("{bad:#}").contains("Linked copies"), "{bad:#}");
+    let q = run(&p, json!([repeat, link, new]))?;
+    assert_eq!(q.tracks[0].clips[0].notes, q.tracks[0].clips[2].notes);
+    assert_eq!(q.tracks[0].clips[0].notes[1].pitch, 63);
+    assert_eq!(p.tracks[0].clips[1], q.tracks[0].clips[1]);
+    Ok(())
+}
+
+#[test]
+fn note_tools_feed_the_next_edit() -> Result<()> {
+    let p = song();
+    let q = run(
+        &p,
+        json!([
+            {"op":"notes","track":0,"clip":0,"notes":[[60,0,2,0.5]]},
+            {"op":"rhythm","clips":[[0,0]],"hits":2,"steps":4,"gate":0.5},
+            {"op":"harmonize","clips":[[0,0]],"semitones":7,"level":0.8},
+            {"op":"accent","clips":[[0,0]],"every":2,"gain":2},
+            {"op":"note_echo","clips":[[0,0]],"repeats":1,"spacing":0.25,"decay":0.5}
+        ]),
+    )?;
+    let notes = &q.tracks[0].clips[0].notes;
+    assert_eq!(notes.len(), 8);
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.pitch == 67 && n.start == 0.25 && n.velocity == 0.4)
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.pitch == 60 && n.start == 1. && n.velocity == 0.5)
+    );
+    Ok(())
+}
+
+#[test]
 fn musical_edits_apply() -> Result<()> {
     let p = song();
     let q = run(

@@ -106,7 +106,7 @@ impl Studio {
         let range = &mut self.mix.range;
         let custom = &mut self.mix.custom;
         let height = (ctx.screen_rect().height() - 160.).max(150.);
-        studio_window(ctx, "Export audio", &mut open, 490., |ui| {
+        studio_window(ctx, "Export Audio", &mut open, 490., |ui| {
             ui.spacing_mut().item_spacing = vec2(6., 8.);
             let settings = ScrollArea::vertical()
                 .auto_shrink([false, true])

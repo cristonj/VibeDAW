@@ -398,7 +398,7 @@ impl Studio {
                                 "Loop this line"
                             },
                         ),
-                        (None, "Record audio"),
+                        (None, "Record Audio"),
                     ];
                     for (i, (glyph, hint)) in controls.into_iter().enumerate() {
                         let enabled = matches!(i, 1 | 4) || range.is_some();
@@ -656,7 +656,7 @@ pub(super) fn stage(
         centered_text(
             &paint,
             r.center(),
-            "Add lyrics in Notes & lyrics",
+            "Add lyrics in Notes & Lyrics",
             bold(22.),
             DIM,
         );

@@ -3,7 +3,7 @@
 use crate::editor::Snap;
 use crate::model::{Clip, MIN_NOTE_BEATS, MeterMap, Note};
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Direction {
     Up,
     Down,

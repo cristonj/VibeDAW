@@ -99,6 +99,14 @@ test("two tracks make one confirmed revision", async () => {
   assert.deepEqual(s.shown.confirmed, ["r2"]);
   assert.equal(s.shown.song.tracks[0], s.host().tracks[0]);
 });
+test("history cannot run through an unconfirmed mixer move", async () => {
+  const s = studio({ reject: () => Error("Offline") });
+  s.queue.mix(0, { muted: true });
+  for (const kind of ["undo", "redo"])
+    await assert.rejects(s.queue.run({ kind }), /finish saving/);
+  await s.queue.flush();
+  assert.deepEqual(s.sent.map((e) => e.kind), ["mix"]);
+});
 test("a failed change goes back to the confirmed value", async () => {
   const s = studio({ reject: () => Error("Offline") });
   s.queue.mix(0, { volumeDb: -9 });

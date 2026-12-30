@@ -42,8 +42,8 @@ impl Page {
             Self::Producer => "Behavior",
             Self::Providers => "Providers",
             Self::Usage => "Usage",
-            Self::Files => "Files & sharing",
-            Self::About => "Updates & about",
+            Self::Files => "Files & Sharing",
+            Self::About => "Updates & About",
         }
     }
     pub(super) fn all() -> impl Iterator<Item = Self> {
@@ -115,7 +115,7 @@ pub(super) fn group(ui: &mut Ui, name: &str) {
     if ui.cursor().top() > ui.max_rect().top() + 1. {
         ui.add_space(12.);
     }
-    ui.label(title(name, 15.));
+    ui.label(title(crate::language::tr(name), 17.));
     ui.add_space(2.);
 }
 /// One setting: its name with an optional note on the left, its controls on the right.
@@ -123,7 +123,12 @@ pub(super) fn row(ui: &mut Ui, name: &str, note: &str, control: impl FnOnce(&mut
     let full = ui.available_width();
     let split = (full * 0.56).round();
     let p = ui.painter().clone();
-    let head = p.layout(name.into(), FontId::proportional(13.5), FG, split);
+    let head = p.layout(
+        crate::language::tr(name).into(),
+        FontId::proportional(13.5),
+        FG,
+        split,
+    );
     let body =
         (!note.is_empty()).then(|| p.layout(note.into(), FontId::proportional(12.), DIM, split));
     let text = head.size().y + body.as_ref().map_or(0., |g| g.size().y + 1.);
@@ -236,6 +241,7 @@ impl Studio {
     /// Load saved defaults into the live studio.
     pub(super) fn apply_prefs(&mut self) {
         let p = self.producer.studio_prefs();
+        crate::language::select(p.language);
         self.snap = p.snap;
         self.zoom = p.zoom;
         self.velocity = p.velocity;
@@ -436,6 +442,32 @@ impl Studio {
             },
         );
         let mut prefs = self.producer.studio_prefs();
+        row(ui, "Language", "", |ui| {
+            use crate::language::{Language::*, select, tr};
+            let options = [
+                (System, tr("System")),
+                (English, "English"),
+                (Spanish, "Español"),
+                (Chinese, "简体中文"),
+            ];
+            let name = options
+                .iter()
+                .find(|(l, _)| *l == prefs.language)
+                .unwrap()
+                .1;
+            ui.ink_menu_button(name, |ui| {
+                for (language, label) in options {
+                    if ui
+                        .add(InkButton::selectable(language == prefs.language, label))
+                        .clicked()
+                    {
+                        prefs.language = language;
+                        select(language);
+                        ui.close();
+                    }
+                }
+            });
+        });
         flag(
             ui,
             "Reduce motion",
@@ -446,7 +478,7 @@ impl Studio {
         for (on, name) in prefs
             .auto_panels
             .iter_mut()
-            .zip(["Master effects", "Lyrics", "Find"])
+            .zip(["Master Effects", "Lyrics", "Find"])
         {
             flag(ui, name, "", on);
         }

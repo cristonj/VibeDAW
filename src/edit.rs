@@ -7,6 +7,7 @@ use anyhow::{Context, Result, ensure};
 use std::collections::BTreeSet;
 pub mod arrange;
 pub mod audio;
+pub mod chain;
 pub mod clips;
 mod find;
 pub mod instrument;

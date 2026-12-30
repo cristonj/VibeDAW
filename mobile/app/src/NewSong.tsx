@@ -1,4 +1,6 @@
 import { icons } from "./icons";
+import { useLanguage } from "./Language";
+import { wholeNumber } from "./numbers";
 import React, { useState } from "react";
 import { View, ScrollView, TextInput } from "react-native";
 import { Txt, Button, Notice, explain, s, Sheet, type Screen } from "./ui";
@@ -12,13 +14,14 @@ export function NewSong({
   online: boolean;
   navigation: Screen<"Songs">["navigation"];
 }) {
+  const { t } = useLanguage();
   const form = React.useRef<React.ComponentRef<typeof ScrollView>>(null);
   const [open, show] = useState(false),
     [name, setName] = useState(""),
     [tempo, setTempo] = useState("100"),
     [busy, setBusy] = useState(false),
     [error, fail] = useState("");
-  const bpm = Number(tempo),
+  const bpm = wholeNumber(tempo),
     valid = bpm >= 30 && bpm <= 300;
   const field = {
     color: c.foreground,
@@ -57,11 +60,11 @@ export function NewSong({
   return (
     <View style={[s.row, { paddingHorizontal: 20, paddingVertical: 14 }]}>
       <Txt role="largeTitle" weight="bold" style={s.fill}>
-        Songs
+        {t("Songs")}
       </Txt>
       <Button
         compact
-        label="New song"
+        label={t("New Song")}
         disabled={!online}
         icon={icons.Plus}
         on={() => {
@@ -77,13 +80,13 @@ export function NewSong({
           contentContainerStyle={{ gap: 12 }}
         >
           <Txt role="title" weight="bold">
-            New song
+            {t("New Song")}
           </Txt>
           <TextInput
             style={field}
-            accessibilityLabel="Song name"
+            accessibilityLabel={t("Song name")}
             onFocus={() => form.current?.scrollTo({ y: 0, animated: false })}
-            placeholder="Song name"
+            placeholder={t("Song name")}
             placeholderTextColor={c.muted}
             value={name}
             onChangeText={setName}
@@ -94,7 +97,7 @@ export function NewSong({
             onSubmitEditing={create}
           />
           <View style={s.row}>
-            <Txt style={s.fill}>Tempo (BPM)</Txt>
+            <Txt style={s.fill}>{t("Tempo (BPM)")}</Txt>
             <TextInput
               accessibilityLabel="Tempo"
               onFocus={() => form.current?.scrollToEnd({ animated: false })}
@@ -107,12 +110,12 @@ export function NewSong({
             />
           </View>
           {!valid && (
-            <Txt color={c.warning}>Choose a tempo from 30 to 300 BPM.</Txt>
+            <Txt color={c.warning}>{t("Choose a tempo from 30 to 300 BPM.")}</Txt>
           )}
           {!!error && <Notice message={error} />}
           <Button
             light
-            label="Create song"
+            label={t("Create Song")}
             on={create}
             disabled={!valid || !name.trim() || busy}
             loading={busy}

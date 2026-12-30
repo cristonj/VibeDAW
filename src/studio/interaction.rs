@@ -4,6 +4,7 @@ use super::*;
 use testkit::*;
 
 mod arrows;
+mod chains;
 mod clipboard;
 mod drawing;
 mod editing;
@@ -338,7 +339,7 @@ fn editor_divider_and_collapse_keep_one_height_across_tabs() {
     for scale in [1., 1.25, 1.5, 2.] {
         let mut h = Harness::new(1440., scale);
         h.size.y = 910.;
-        h.click("Notes & lyrics");
+        h.click("Notes & Lyrics");
         let initial = h.dock();
         h.drag(
             initial.center_top(),
@@ -350,7 +351,7 @@ fn editor_divider_and_collapse_keep_one_height_across_tabs() {
         let out = h.click_at(resized.right_top() + vec2(-27., 23.));
         assert!(h.studio.panes.collapsed && h.dock().height() == 46.);
         assert!(!out.shows("Go to"));
-        for name in ["Mixer", "Automation", "Piano roll", "Notes & lyrics"] {
+        for name in ["Mixer", "Automation", "Piano Roll", "Notes & Lyrics"] {
             h.click(name);
             assert!(!h.studio.panes.collapsed);
             assert_eq!(h.dock(), resized, "{name} moved the divider at {scale}x");
@@ -397,7 +398,7 @@ fn settings_shows_workspace_sound_and_provider_controls() {
     h.press(Key::Comma, Modifiers::COMMAND);
     assert!(h.studio.settings_open);
     let out = h.settle(4);
-    for name in ["Workspace", "Audio & MIDI", "Shortcuts", "Updates & about"] {
+    for name in ["Workspace", "Audio & MIDI", "Shortcuts", "Updates & About"] {
         assert!(out.ink(name).right() < 1000.);
     }
     h.click("Reset layout");
@@ -488,7 +489,7 @@ fn floating_title_clicks_toggle_and_drags_respect_pin() {
     h.studio.floating.master.open = true;
     h.studio.floating.master.position = Some([110., 90.]);
     h.settle(4);
-    let title = |h: &mut Harness| h.tick(vec![]).ink("Master effects").center();
+    let title = |h: &mut Harness| h.tick(vec![]).ink("Master Effects").center();
     let pos = title(&mut h);
     h.drag(pos, pos + vec2(35., 25.));
     let moved = title(&mut h);
@@ -496,24 +497,24 @@ fn floating_title_clicks_toggle_and_drags_respect_pin() {
         (moved - pos - vec2(35., 25.)).length() < 3.,
         "{pos:?} -> {moved:?}"
     );
-    h.click("Master effects");
+    h.click("Master Effects");
     assert!(h.studio.floating.master.collapsed);
     h.settle(3);
     h.studio.floating.master.pinned = true;
     let pos = title(&mut h);
     h.drag(pos, pos + vec2(40., 0.));
     assert!((title(&mut h) - pos).length() < 2.);
-    h.click("Master effects");
+    h.click("Master Effects");
     assert!(!h.studio.floating.master.collapsed);
 }
 
 #[test]
 fn project_and_sound_headers_share_the_close_button_midline() {
     for scale in [1., 1.25, 1.5, 2.] {
-        for caption in ["Projects", "Control sounds"] {
+        for caption in ["Projects", "Control Sounds"] {
             let mut h = Harness::new(1000., scale);
             h.studio.projects.open = caption == "Projects";
-            h.studio.sounds.open = caption == "Control sounds";
+            h.studio.sounds.open = caption == "Control Sounds";
             let out = h.settle(4);
             let title = out.ink(caption);
             assert!((title.center().x - 500.).abs() * scale <= 1.5);
@@ -587,7 +588,7 @@ fn narrow_window_preserves_project_tempo_and_file_commands() {
             let menu = h.tick(vec![]);
             for item in [
                 "Listen to playlists…",
-                "Export audio…",
+                "Export Audio…",
                 "Export MIDI…",
                 "Undo",
                 "Redo",
@@ -698,7 +699,7 @@ fn lyric_words_and_adjacent_editor_actions_share_baselines() {
                 "{word} at {scale}x"
             );
         }
-        assert!((baseline("Prompter") - baseline("Sheet music")).abs() * scale < 0.51);
+        assert!((baseline("Prompter") - baseline("Sheet Music")).abs() * scale < 0.51);
     }
 }
 
@@ -758,7 +759,7 @@ fn meter_popup_targets_the_selected_bar_at_desktop_scales() {
         h.studio.beat = 5.;
         h.click("4/4");
         let out = h.tick(vec![]);
-        let title = out.ink("Time signature");
+        let title = out.ink("Time Signature");
         let from = out.ink("From bar");
         assert!(title.bottom() < from.top() && title.top() > 40.);
         let mut right = 0.;
@@ -1126,7 +1127,7 @@ fn roll_marquee_toggle_move_and_tool() {
     h.key(Key::ArrowDown);
     assert_eq!(h.pitches()[1], 59);
     h.click("Tools");
-    h.click("Invert pitch");
+    h.click("Invert Pitch");
     assert_eq!(h.pitches(), [59, 61, 56]);
     assert!(h.studio.history.can_undo());
 }
@@ -1329,7 +1330,7 @@ fn lyric_lane_drag_tap_and_stage() {
     assert!(h.studio.recording.open);
     let out = h.settle(2);
     out.ink("Back to studio");
-    out.ink("Record audio");
+    out.ink("Record Audio");
     h.click("Cancel");
     assert!(!h.studio.recording.open && h.studio.prompt.open);
     h.click("Back to studio");

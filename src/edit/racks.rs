@@ -572,18 +572,18 @@ pub fn fill_pattern_row(
     start: f32,
     row: (usize, u8),
     step: f32,
-    every: usize,
+    rhythm: Option<chain::Rhythm>,
     velocity: f32,
 ) -> Result<String> {
     // Gives the track a part if it has none, and stops at any other clip.
-    let first = (every > 0).then_some(velocity);
+    let first = rhythm.map(|_| velocity);
     set_pattern_step(p, id, start, row, 0., step, first)?;
     let all = rack_patterns(p);
     let r = &all[find(&all, id)?];
     let Some(j) = part_at(p, r, start, row.0)? else {
         return Ok("Cleared the row".into());
     };
-    let label = fill_rack_row(p, row, start..start + r.length, step, every, velocity)?;
+    let label = fill_rack_row(p, row, start..start + r.length, step, rhythm, velocity)?;
     share(p, (row.0, j));
     Ok(label)
 }
@@ -715,6 +715,30 @@ mod tests {
         );
         // The kit is in the way at bar 3, so the copy goes after it.
         assert_eq!(place_rack_pattern(&mut p, id, 8.)?, 12.);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pattern_fill_cannot_write_through_a_frozen_copy() -> Result<()> {
+        let mut p = song();
+        let (id, _) = new_rack_pattern(&mut p, 0., 1)?;
+        set_pattern_step(&mut p, id, 0., (0, 36), 0., 0.25, Some(0.8))?;
+        p.tracks[1].clips.push(Clip::new("Copy", 0., 4.));
+        link(&mut p, &[(0, 0), (1, 0)])?;
+        p.tracks[1].frozen = Some(Frozen::single(0));
+        let before = p.clone();
+        let e = fill_pattern_row(
+            &mut p,
+            id,
+            0.,
+            (0, 42),
+            0.25,
+            Some(chain::Rhythm::every(2)),
+            0.7,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("Unfreeze Bass"), "{e:#}");
+        assert_eq!(p, before);
         Ok(())
     }
 
@@ -900,7 +924,7 @@ mod tests {
                 assert!(error.contains("not part of Pattern 1"), "{error}");
                 assert_eq!(q, p);
             }
-            for every in [0, 1] {
+            for every in [None, Some(chain::Rhythm::every(1))] {
                 let mut q = p.clone();
                 assert!(fill_pattern_row(&mut q, id, start, (1, 40), 0.25, every, 0.5).is_err());
                 assert_eq!(q, p);
@@ -909,12 +933,28 @@ mod tests {
         // A step past the end would land in the next clip.
         assert!(set_pattern_step(&mut p, id, 0., (0, 36), 4., 0.25, Some(1.)).is_err());
         // The pattern's own rows still work, and clearing a free track is fine.
-        fill_pattern_row(&mut p, id, 8., (0, 42), 0.5, 2, 0.5)?;
+        fill_pattern_row(
+            &mut p,
+            id,
+            8.,
+            (0, 42),
+            0.5,
+            Some(chain::Rhythm::every(2)),
+            0.5,
+        )?;
         assert_eq!(hits(&p, 0), [(0., 5), (8., 5)]);
         p.tracks[1].clips.clear();
-        fill_pattern_row(&mut p, id, 0., (1, 40), 0.5, 0, 0.5)?;
+        fill_pattern_row(&mut p, id, 0., (1, 40), 0.5, None, 0.5)?;
         assert!(p.tracks[1].clips.is_empty());
-        fill_pattern_row(&mut p, id, 0., (1, 40), 0.5, 2, 0.5)?;
+        fill_pattern_row(
+            &mut p,
+            id,
+            0.,
+            (1, 40),
+            0.5,
+            Some(chain::Rhythm::every(2)),
+            0.5,
+        )?;
         assert_eq!(hits(&p, 1), [(0., 4), (8., 4)]);
         p.validate()
     }

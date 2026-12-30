@@ -80,7 +80,7 @@ impl Studio {
             return;
         }
         let mut open = true;
-        studio_window(ctx, "Control sounds", &mut open, 292., |ui| {
+        studio_window(ctx, "Control Sounds", &mut open, 292., |ui| {
             self.sound_options(ui)
         });
         self.sounds.open = open;
@@ -146,7 +146,7 @@ impl Studio {
             }
             let Ok(player) = audio::Player::open() else {
                 self.sounds.retry_at = Some(now + Duration::from_secs(10));
-                self.status = "Control sounds unavailable. Check your audio output.".into();
+                self.status = "Control Sounds unavailable. Check your audio output.".into();
                 return;
             };
             self.player = Some(player);

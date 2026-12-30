@@ -536,17 +536,17 @@ impl Studio {
         let what = match self.project.tracks.get(self.track) {
             Some(t) if notes => format!("Record notes into {}", t.name),
             Some(t) if passes::takes_sound(t) => format!("Record audio into {}", t.name),
-            _ => "Record audio".into(),
+            _ => "Record Audio".into(),
         };
         let tip = super::shortcuts::Command::Record.tip(&what, &self.producer);
         let tip = format!("{tip}\nRight-click for options");
         hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &what));
         crate::skin::context_menu(&hit, |ui| {
             use crate::editor::context::item;
-            if item(ui, "Audio options…", "", None) {
+            if item(ui, "Audio Options…", "", None) {
                 self.open_recording();
             }
-            if item(ui, "MIDI options…", "", None) {
+            if item(ui, "MIDI Options…", "", None) {
                 self.open_midi();
             }
             let keep = super::shortcuts::Command::KeepPlayed;
@@ -1036,7 +1036,7 @@ impl Studio {
             let shown = running(ctx, |ui| r.bar(ui, &self.project, self.beat, record.prompt));
             (shown.inner, shown.is_top_modal, shown.any_popup_open, false)
         } else {
-            let (shown, away) = options(ctx, "Record audio", &place, |ui| {
+            let (shown, away) = options(ctx, "Record Audio", &place, |ui| {
                 r.page(ui, has_music, &self.project, first)
             });
             (shown.inner, shown.is_top_modal, shown.any_popup_open, away)

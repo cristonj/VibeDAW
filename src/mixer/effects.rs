@@ -133,7 +133,7 @@ impl Studio {
         };
         let mut measure = false;
         let title = if index.is_none() {
-            "Master effects".to_string()
+            "Master Effects".to_string()
         } else {
             format!("Effects · {name}")
         };

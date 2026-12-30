@@ -15,7 +15,7 @@ from screenshots import ROOT, SITE
 APP = ROOT / "mobile/app"
 # Leave room around the app for the phone frame on the site.
 FRAME = ('<style>body{margin:22px 0 0;background:#0b0b0b}iframe{border:0}</style>'
-         '<iframe src="/index.html" width="390" height="810"></iframe>')
+         '<iframe src="/remote/index.html" width="390" height="810"></iframe>')
 
 
 def capture(folder, page):
@@ -45,7 +45,7 @@ def capture(folder, page):
         return app.get_by_role("button", name=label, exact=True).last
 
     button("Play all songs").tap()
-    button("Now playing, Last Light").tap()
+    button("Now Playing, Last Light").tap()
     app.get_by_text("0:04", exact=True).last.wait_for()
     button("Pause").tap()
     shot("listening", "Queue")
@@ -68,10 +68,10 @@ if __name__ == "__main__":
     expo = APP / "node_modules/.bin" / ("expo.cmd" if os.name == "nt" else "expo")
     with TemporaryDirectory() as tmp:
         folder = Path(tmp).resolve()
-        subprocess.run([expo, "export", "--platform", "web", "--output-dir", folder],
+        subprocess.run([expo, "export", "--platform", "web", "--max-workers", "2", "--output-dir", folder / "remote"],
                        cwd=APP, check=True, env=dict(os.environ, CI="1", EXPO_OFFLINE="1",
                                                    EXPO_PUBLIC_VIBE_DEMO="1"))
-        with offline_page(folder, FRAME, 390, 844, 1.5, has_touch=True, color_scheme="dark") as page:
+        with offline_page(folder, FRAME, 390, 844, 1.5, has_touch=True, color_scheme="dark", locale="en-US") as page:
             capture(folder, page)
         for file in folder.glob("phone-*.webp"):
             (SITE / file.name).write_bytes(file.read_bytes())

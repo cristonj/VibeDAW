@@ -3,7 +3,7 @@ pub(super) fn snap(b: f32, g: f32, s: f32) -> f32 {
     let i = (b / g).round();
     (i + if i % 2. != 0. { s * 0.5 } else { 0. }) * g
 }
-fn notes(
+pub(super) fn notes(
     p: &mut Project,
     ids: &[ClipId],
     label: &str,
@@ -17,10 +17,13 @@ fn notes(
 /// Run a piano-roll transformation on all selected notes.
 pub fn piano_edit(p: &mut Project, ids: &[ClipId], edit: tools::Edit) -> Result<String> {
     let meter = p.meter.clone();
+    let mut total = 0;
     notes(p, ids, "Edited MIDI", |c| {
         c.notes = tools::apply(c, &(0..c.notes.len()).collect::<Vec<_>>(), &meter, edit)
             .map_err(anyhow::Error::msg)?
             .into();
+        total += c.notes.len();
+        ensure!(total <= 100_000, "Too many notes");
         Ok(())
     })
 }
@@ -95,29 +98,38 @@ pub fn transpose(p: &mut Project, ids: &[ClipId], amount: i16, degrees: bool) ->
     let project = p.clone();
     notes(p, ids, "Transposed notes", |c| {
         for n in &mut c.notes {
-            let mut pitch = n.pitch as i16;
-            if degrees {
-                let key = tools::scale(project.key_at(c.start + n.start))
-                    .context("Set a song key first")?;
-                for _ in 0..amount.unsigned_abs() {
-                    loop {
-                        pitch += amount.signum();
-                        if key[pitch.rem_euclid(12) as usize] {
-                            break;
-                        }
-                    }
-                }
-            } else {
-                pitch += amount
-            }
-            ensure!(
-                (0..128).contains(&pitch),
-                "Reduce transposition to keep pitches in 0 to 127"
-            );
-            n.pitch = pitch as u8;
+            n.pitch = shifted(&project, c.start, n, amount, degrees)?;
         }
         Ok(())
     })
+}
+
+pub(super) fn shifted(
+    project: &Project,
+    start: f32,
+    n: &Note,
+    amount: i16,
+    degrees: bool,
+) -> Result<u8> {
+    let mut pitch = n.pitch as i16;
+    if degrees {
+        let key = tools::scale(project.key_at(start + n.start)).context("Set a song key first")?;
+        for _ in 0..amount.unsigned_abs() {
+            loop {
+                pitch += amount.signum();
+                if key[pitch.rem_euclid(12) as usize] {
+                    break;
+                }
+            }
+        }
+    } else {
+        pitch += amount
+    }
+    ensure!(
+        (0..128).contains(&pitch),
+        "Reduce transposition to keep pitches in 0 to 127"
+    );
+    Ok(pitch as u8)
 }
 pub enum Velocity {
     Scale(f32),
@@ -214,13 +226,22 @@ pub fn extract_groove(p: &mut Project, id: ClipId, name: &str, grid: f32) -> Res
 }
 /// Blend MIDI timing and velocity toward a named repeating groove.
 pub fn apply_groove(p: &mut Project, ids: &[ClipId], name: &str, strength: f32) -> Result<String> {
-    unit(strength)?;
     let g = p
         .grooves
         .iter()
         .find(|g| g.name == name)
         .context("Choose a saved groove")?
         .clone();
+    groove_data(p, ids, &g, strength)
+}
+pub(super) fn groove_data(
+    p: &mut Project,
+    ids: &[ClipId],
+    g: &Groove,
+    strength: f32,
+) -> Result<String> {
+    unit(strength)?;
+    ensure!(g.valid(), "Choose a valid groove");
     notes(p, ids, "Applied groove", |c| {
         for n in &mut c.notes {
             let i = (n.start / g.grid).round();

@@ -113,8 +113,8 @@ pub(super) fn count_in(ui: &mut Ui, count: &mut u32) {
 /// the other one is chosen.
 pub(super) fn source_switch(ui: &mut Ui, notes: bool) -> bool {
     ui.horizontal(|ui| {
-        let sound = tab(ui, "Microphone or instrument", !notes).clicked();
-        let keys = tab(ui, "MIDI keyboard", notes).clicked();
+        let sound = tab(ui, "Microphone or Instrument", !notes).clicked();
+        let keys = tab(ui, "MIDI Keyboard", notes).clicked();
         if notes { sound } else { keys }
     })
     .inner

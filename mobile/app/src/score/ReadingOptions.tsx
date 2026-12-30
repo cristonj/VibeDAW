@@ -1,4 +1,5 @@
-﻿import React, { useState } from "react";
+﻿import { wholeNumber } from "../numbers";
+import React, { useState } from "react";
 import { View, ScrollView, Switch, TextInput, Pressable } from "react-native";
 import { c, font } from "../theme";
 import { Key } from "../Hardware";
@@ -108,16 +109,11 @@ export function ReadingOptions({
       ...draft,
       parts: [...(draft.parts ?? []).filter((p) => p.index !== index), value],
     });
-  const valid =
-    !data ||
-    (/^\d+$/.test(start) &&
-      /^\d+$/.test(end) &&
-      +start >= 1 &&
-      +end >= +start &&
-      +end <= data.end);
+  const first = wholeNumber(start), last = wholeNumber(end);
+  const valid = !data || (first >= 1 && last >= first && last <= data.end);
   const show = () =>
     apply(
-      data ? { ...draft, first: +start, last: +end } : options,
+      data ? { ...draft, first, last } : options,
       night,
       track,
     );

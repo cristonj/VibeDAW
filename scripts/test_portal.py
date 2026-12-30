@@ -2,11 +2,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 import re
+import json
 
 from PIL import Image
 
 import brand
 import portal
+import remote
 import tour
 
 
@@ -27,6 +29,11 @@ class PublicPortal(TestCase):
             self.assertIn(portal.RELEASES, html)
             self.assertNotIn("Private preview", html)
             self.assertIn("downloads.js", html)
+            self.assertIn('href="/remote/"', html)
+            localized = (out / "language.js").read_text(encoding="utf-8")
+            self.assertNotIn("/* VIBE_CATALOG */", localized)
+            self.assertIn("Abrir control remoto", localized)
+            self.assertIn(json.dumps("打开网页遥控器"), localized)
             links = re.findall(r'href="([^"]+)"', html)
             for name in portal.PACKAGES:
                 self.assertEqual(links.count(portal.PACKAGE_ROOT + name), 1)
@@ -73,6 +80,43 @@ class PublicPortal(TestCase):
             (out / "should-not-ship.exe").write_bytes(b"")
             with self.assertRaises(ValueError):
                 portal.stage(output=out)
+
+
+class BrowserRemoteTest(TestCase):
+    def test_stages_an_installable_remote_with_only_static_assets(self):
+        with TemporaryDirectory() as folder:
+            web, wasm, out = (Path(folder) / name for name in ("web", "wasm", "remote"))
+            web.mkdir()
+            wasm.mkdir()
+            entry = "_expo/static/js/web/index-" + "a" * 32 + ".js"
+            (web / entry).parent.mkdir(parents=True)
+            (web / entry).write_text("app")
+            (web / "index.html").write_text(f'<title>Vibe</title><script src="/remote/{entry}"></script>')
+            for name in ("bridge.js", "bridge_bg.wasm"):
+                (wasm / name).write_bytes(b"fixture")
+            remote.stage(web, wasm, out)
+            manifest = json.loads((out / "manifest.webmanifest").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["scope"], manifest["start_url"]), ("/remote/", "/remote/"))
+            page = (out / "index.html").read_text(encoding="utf-8")
+            self.assertIn('href="/remote/manifest.webmanifest"', page)
+            self.assertIn('src="/remote/boot.js"', page)
+            worker = (out / "sw.js").read_text(encoding="utf-8")
+            self.assertIn(entry, worker)
+            self.assertIn("bridge_bg.wasm", worker)
+            self.assertNotIn("__ASSETS__", worker)
+            for icon in manifest["icons"]:
+                with Image.open(out / icon["src"]) as image:
+                    self.assertEqual(f"{image.width}x{image.height}", icon["sizes"])
+            (web / entry).write_text("new app")
+            remote.stage(web, wasm, out)
+            self.assertNotEqual(worker, (out / "sw.js").read_text(encoding="utf-8"))
+            (out / "private.vibe").write_text("not a public asset")
+            with self.assertRaises(ValueError):
+                remote.stage(web, wasm, out)
+            self.assertTrue((out / "private.vibe").is_file())
+            (web / "secret.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "Expo export"):
+                remote.stage(web, wasm, out)
 
 
 class PortalTest(TestCase):

@@ -350,7 +350,9 @@ impl Proposal {
         let mut written_lanes = HashSet::new();
         let mut points_left = AUTOMATION_BUDGET;
         let mut ids = Ids::new(&p);
+        let mut links = crate::edit::LinkOrigins::default();
         let mut apply = |value: serde_json::Value| -> Result<()> {
+            links.observe(&p);
             let mut edit = match Step::read(&value)? {
                 Step::Basic(edit) => edit,
                 Step::More(op) => {
@@ -642,7 +644,7 @@ impl Proposal {
                 } => {
                     let signature = Signature::new(numerator, denominator);
                     p.set_meter(bar, Some(signature))?;
-                    format!("Time signature · {signature} from bar {bar}")
+                    format!("Time Signature · {signature} from bar {bar}")
                 }
                 Edit::Tempo { bpm } => {
                     ensure!(
@@ -667,7 +669,11 @@ impl Proposal {
         for (index, value) in edits.into_iter().enumerate() {
             apply(value).map_err(|e| anyhow::anyhow!("edit[{index}]: {e:#}"))?;
         }
-        crate::edit::sync_links(source, &mut p);
+        // Individual operations may have addressed different copies of one phrase.
+        ensure!(
+            links.sync(source, &mut p),
+            "Linked copies need different notes here. Select one copy or unlink them first."
+        );
         // A loop around the whole song stays around it as the song grows. An empty song's is four bars.
         let bounds = |p: &Project| (p.loop_start, p.loop_end);
         let around = match source.tracks.is_empty() {

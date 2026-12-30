@@ -30,7 +30,7 @@ fn voice(ui: &mut Ui, a: &mut Producer) {
         a.inputs.dictate(ui.ctx());
     }
     if ui
-        .add(row(Icon::AudioFile, "Record audio"))
+        .add(row(Icon::AudioFile, "Record Audio"))
         .on_hover_text(format!(
             "Hum, sing or play up to {} seconds. It is attached as a file.",
             crate::studio::RECORD_SECONDS

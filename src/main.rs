@@ -21,6 +21,7 @@ mod edit;
 mod editor;
 mod fetch;
 mod files;
+mod language;
 mod midi;
 mod mixer;
 mod model;

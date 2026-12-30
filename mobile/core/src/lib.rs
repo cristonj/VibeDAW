@@ -89,6 +89,7 @@ struct Client {
     root: PathBuf,
     host: EndpointId,
     ep: Endpoint,
+    multiplex: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Client {
@@ -109,6 +110,7 @@ impl Client {
         Ok(Self {
             root: dir.into(),
             host: device.host,
+            multiplex: Default::default(),
             ep: builder.bind().await.context(OFFLINE)?,
         })
     }
@@ -139,6 +141,33 @@ impl Client {
     }
 }
 
+fn safe_to_retry(op: &str) -> bool {
+    matches!(
+        op,
+        "song"
+            | "list"
+            | "score"
+            | "preview"
+            | "snippet"
+            | "usage"
+            | "rack"
+            | "speech.status"
+            | "producer.thread"
+            | "producer.threads"
+            | "producer.options"
+    )
+}
+
+// A suspended app can return with a dead path and a still-open connection.
+// Let outstanding transfers finish, but dial afresh on the next request.
+async fn resume() {
+    SESSION.lock().await.take();
+    let client = CLIENT.lock().await.clone();
+    if let Some(client) = client {
+        client.ep.network_change().await;
+    }
+}
+
 async fn remote(client: &Client, body: &[u8], progress: Option<&Progress>) -> Result<Value> {
     ensure!(body.len() <= LIMIT, "Request too large.");
     let ep = &client.ep;
@@ -152,27 +181,34 @@ async fn remote(client: &Client, body: &[u8], progress: Option<&Progress>) -> Re
         .as_ref()
         .filter(|(id, c)| *id == ep.id() && c.remote_id() == client.host)
         .map(|(_, c)| c.clone());
-    let pooled = previous.is_some();
     if let Some(conn) = previous.filter(|c| c.close_reason().is_none()) {
-        match wire::exchange(&conn, body, progress.map(AsRef::as_ref)).await {
+        #[derive(serde::Deserialize)]
+        struct Request<'a> {
+            r#type: &'a str,
+        }
+        let op = serde_json::from_slice::<Request>(body)?.r#type;
+        let mut started = false;
+        let exchange =
+            wire::exchange_tracking(&conn, body, progress.map(AsRef::as_ref), &mut started);
+        let reply = if safe_to_retry(op) && !matches!(op, "preview" | "score" | "snippet") {
+            timeout(wire::CONNECT_TIMEOUT, exchange)
+                .await
+                .unwrap_or_else(|_| Err(anyhow::anyhow!(OFFLINE)))
+        } else {
+            exchange.await
+        };
+        match reply {
             Ok(reply) => return Ok(reply),
             Err(e) => {
                 // Never replay a write. The host might have received it before the drop.
-                let req: Value = serde_json::from_slice(body)?;
-                if !matches!(
-                    req["type"].as_str(),
-                    Some(
-                        "song"
-                            | "list"
-                            | "score"
-                            | "preview"
-                            | "snippet"
-                            | "producer.thread"
-                            | "producer.threads"
-                            | "producer.options"
-                    )
-                ) || conn.close_reason().is_none()
+                let mut session = SESSION.lock().await;
+                if session
+                    .as_ref()
+                    .is_some_and(|(_, c)| c.stable_id() == conn.stable_id())
                 {
+                    session.take();
+                }
+                if started && !safe_to_retry(op) {
                     return Err(e);
                 }
             }
@@ -183,7 +219,12 @@ async fn remote(client: &Client, body: &[u8], progress: Option<&Progress>) -> Re
         .context(OFFLINE)?
         .context(OFFLINE)?;
     let reply = wire::exchange(&conn, body, progress.map(AsRef::as_ref)).await?;
-    if reply["multiplex"] == true || (pooled && reply.get("items").is_none()) {
+    if reply.get("items").is_some() || reply.get("multiplex").is_some() {
+        client
+            .multiplex
+            .store(reply["multiplex"] == true, Ordering::Relaxed);
+    }
+    if client.multiplex.load(Ordering::Relaxed) {
         *SESSION.lock().await = Some((ep.id(), conn));
     } else {
         conn.close(0u32.into(), b"done");
@@ -479,6 +520,10 @@ async fn handle(dir: &Path, body: &[u8]) -> Result<Value> {
     let path = dir.join("connect.json");
     let ok = json!({"type":"result"});
     match req["type"].as_str() {
+        Some("core.resume") => {
+            resume().await;
+            Ok(ok)
+        }
         Some("core.progress") => {
             let token = req["transfer"].as_u64().context("Missing transfer")?;
             let active = DOWNLOADS.lock().unwrap();

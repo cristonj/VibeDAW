@@ -10,6 +10,7 @@ import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { call, demo } from "./connect";
 import { passage, type Song } from "./state";
 import { loopSpan, loopStep, type Loop } from "./loop";
+import { canStartMix } from "./continuity";
 import { MixTransport } from "./mixTransport";
 import { audioMode, audioSource } from "./audio";
 import { explain } from "./ui";
@@ -326,9 +327,10 @@ export function useMix(
     const timer = setTimeout(() => again.current(span.from), wait);
     return () => clearTimeout(timer);
   }, [span, playing, time]);
+  const canStart = canStartMix(playable, verified, ready);
   function toggle() {
     if (playing || pending) return pause();
-    if (!playable || !verified) return;
+    if (!canStart) return;
     // A seek in the same press shows in `time` only later.
     const at = transport.time;
     const past = span && at >= span.to - 0.05;
@@ -340,6 +342,7 @@ export function useMix(
     playing,
     time,
     playable,
+    canStart,
     seek,
     toggle,
     pause,

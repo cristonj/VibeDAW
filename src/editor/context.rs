@@ -58,7 +58,7 @@ pub(crate) fn actions(ui: &mut Ui, s: &mut Studio) {
             audio::jobs::render(s, ids, false)
         }
     }
-    if item(ui, "Find and replace", &s.key_hint(Command::Find), None) {
+    if item(ui, "Find and Replace", &s.key_hint(Command::Find), None) {
         ui.ctx()
             .data_mut(|d| d.insert_temp(Id::new("find-song"), true));
     }

@@ -191,10 +191,10 @@ impl Studio {
         let ppb = (base * scale).clamp(fit, (base * ZOOM_MAX).max(fit));
         scale = ppb / base;
         let w = key + ppb * length;
-        let preview = tools_ui::preview(ui.ctx());
+        let preview = self.note_preview();
         let preview_clip = preview
             .as_ref()
-            .and_then(|p| p.tracks.get(self.track)?.clips.get(self.clip?));
+            .and_then(|p| p.song.tracks.get(self.track)?.clips.get(self.clip?));
         let chords = if drums {
             None
         } else {
@@ -591,7 +591,7 @@ impl Studio {
             if !drums && (multi || tools_ui::ghost_notes(ui.ctx())) {
                 for (index, track) in preview
                     .as_ref()
-                    .unwrap_or(&self.project)
+                    .map_or(&self.project, |d| &d.song)
                     .tracks
                     .iter()
                     .enumerate()
@@ -721,7 +721,9 @@ impl Studio {
                     ids.to_mut().insert(i);
                     selected.get_or_insert(i);
                 }
-                let picked = ids.contains(&i);
+                let picked = preview
+                    .as_ref()
+                    .map_or_else(|| ids.contains(&i), |d| d.picked(i));
                 let own = note_menu::note_color(n.color, accent);
                 // A picked note keeps its color and its name. The outline marks it.
                 let col = if picked {
@@ -760,7 +762,7 @@ impl Studio {
                     rect,
                     p.clip_rect(),
                 );
-                let handles = picked && ids.len() == 1 && !erasing;
+                let handles = picked && preview.is_none() && ids.len() == 1 && !erasing;
                 if !drums
                     && n.expression.bend_from == 0.
                     && n.expression.bend_to == 0.

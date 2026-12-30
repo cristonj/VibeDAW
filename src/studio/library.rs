@@ -1718,7 +1718,7 @@ impl Studio {
                                     if menu_item(ui, "Rename…", None) {
                                         naming = Some(presets::Naming::rename(name, path.clone()));
                                     }
-                                    if menu_item(ui, "Delete preset", None) {
+                                    if menu_item(ui, "Delete Preset", None) {
                                         delete = Some((name.clone(), path.clone()));
                                     }
                                 }

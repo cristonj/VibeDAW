@@ -1,5 +1,5 @@
 [build]
-  command = "python3 scripts/portal.py"
+  command = "npm --prefix mobile/app ci --no-audit --no-fund && rustup target add wasm32-unknown-unknown && cargo install --locked wasm-bindgen-cli --version 0.2.130 --bin wasm-bindgen && python3 scripts/portal.py --with-remote"
   publish = "dist-portal"
 
 [[redirects]]
@@ -45,24 +45,49 @@
   [headers.values]
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "no-referrer"
-    Permissions-Policy = "microphone=(), camera=()"
-    X-Frame-Options = "DENY"
+    X-Frame-Options = "SAMEORIGIN"
 
 [[headers]]
   for = "/"
   [headers.values]
+    Permissions-Policy = "microphone=(), camera=()"
     Content-Security-Policy = "default-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
 [[headers]]
   for = "/index.html"
   [headers.values]
+    Permissions-Policy = "microphone=(), camera=()"
     Content-Security-Policy = "default-src 'self'; connect-src 'self' https://api.github.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+[[headers]]
+  for = "/remote/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache"
+
+[[headers]]
+  for = "/remote/"
+  [headers.values]
+    Permissions-Policy = "microphone=(), camera=(self)"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: https://*.iroh.link https://*.iroh.link. wss://*.iroh.link wss://*.iroh.link.; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+[[headers]]
+  for = "/remote/index.html"
+  [headers.values]
+    Permissions-Policy = "microphone=(), camera=(self)"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' blob: https://*.iroh.link https://*.iroh.link. wss://*.iroh.link wss://*.iroh.link.; img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+
+# The score viewer runs in a sandbox. It receives MusicXML through postMessage.
+[[headers]]
+  for = "/remote/score.html"
+  [headers.values]
+    Content-Security-Policy = "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; frame-ancestors 'self'; base-uri 'none'"
 
 # The landing page never loads the SDK. Only the account handoff can reach
 # the desktop's temporary authenticated loopback listener.
 [[headers]]
   for = "/connect/*"
   [headers.values]
+    Permissions-Policy = "microphone=(), camera=()"
     Cache-Control = "no-store"
     Cross-Origin-Opener-Policy = "same-origin-allow-popups"
     Content-Security-Policy = "default-src 'self'; script-src 'self' https://apis.google.com https://www.gstatic.com/recaptcha/ https://www.google.com/recaptcha/ https://www.recaptcha.net/recaptcha/; connect-src 'self' http://127.0.0.1:* https://*.googleapis.com https://www.google.com/recaptcha/ https://www.recaptcha.net/recaptcha/ https://vibe-daw.firebaseapp.com; frame-src https://vibe-daw.firebaseapp.com https://www.google.com/recaptcha/ https://recaptcha.google.com/recaptcha/ https://www.recaptcha.net/recaptcha/; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://www.gstatic.com; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"

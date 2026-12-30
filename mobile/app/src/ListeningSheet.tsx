@@ -76,7 +76,7 @@ export function ListeningSheet({
           on={dismiss}
         />
         <Txt weight="bold" style={{ flex: 1, textAlign: "center" }}>
-          Now playing
+          Now Playing
         </Txt>
         <IconButton
           icon={IconX}

@@ -12,10 +12,12 @@ pub(super) enum Command {
     SetExpression(Expression, Expression),
     Color(u8),
     SelectColor(u8),
-    Advanced(tools_ui::Operation),
+    Chain(tools_ui::Recipe),
+    Quick(crate::edit::chain::Tool),
+    Extract(crate::edit::ClipId, String, f32),
+    RemoveGroove(String),
     Clear,
     Tap,
-    Tool(tools::Edit),
 }
 
 /// The ink of a note group. Fifteen hues around the circle, starting at red.
@@ -192,8 +194,20 @@ impl Studio {
                 super::roll::expression::apply(self, old, new);
                 return;
             }
-            Advanced(op) => {
-                self.advanced(op);
+            Chain(recipe) => {
+                self.open_note_chain(recipe);
+                return;
+            }
+            Quick(tool) => {
+                self.quick_tool(tool);
+                return;
+            }
+            Extract(id, name, grid) => {
+                self.capture_groove(id, name, grid);
+                return;
+            }
+            RemoveGroove(name) => {
+                self.project.grooves.retain(|g| g.name != name);
                 return;
             }
             SelectColor(k) => {
@@ -206,10 +220,6 @@ impl Studio {
             Clear => {
                 self.note = None;
                 self.notes_selected.clear();
-                return;
-            }
-            Tool(edit) => {
-                self.apply_tool(edit);
                 return;
             }
             Action(name @ ("Paste" | "Paste here")) => {

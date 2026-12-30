@@ -3,23 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <title>Vibe — Make music with Cue and listen anywhere</title>
-  <meta name="description" content="Turn recordings into notes, build songs from loops and play your own mixes as playlists. Vibe is a free, open-source studio for Windows, macOS and Linux.">
+  <title>Vibe — Make Music with Cue and Listen Anywhere</title>
+  <meta name="description" content="Write and mix music in a free, open-source studio for Windows, macOS and Linux. Pair a browser to control your projects and listen on Android.">
   <meta name="theme-color" content="#090909">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <link rel="canonical" href="https://vibedaw.org/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Vibe">
   <meta property="og:url" content="https://vibedaw.org/">
-  <meta property="og:title" content="Vibe — Make music with Cue and listen anywhere">
-  <meta property="og:description" content="Turn recordings into notes, build songs from loops and play your own mixes as playlists. Vibe is a free, open-source studio for Windows, macOS and Linux.">
+  <meta property="og:title" content="Vibe — Make Music with Cue and Listen Anywhere">
+  <meta property="og:description" content="Write and mix music in a free, open-source studio for Windows, macOS and Linux. Pair a browser to control your projects and listen on Android.">
   <meta property="og:image" content="https://vibedaw.org/og.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="Vibe logo and the Last Light arrangement above the words “The open-source agentic DAW”.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Vibe — Make music with Cue and listen anywhere">
-  <meta name="twitter:description" content="Turn recordings into notes, build songs from loops and play your own mixes as playlists. Vibe is a free, open-source studio for Windows, macOS and Linux.">
+  <meta name="twitter:title" content="Vibe — Make Music with Cue and Listen Anywhere">
+  <meta name="twitter:description" content="Write and mix music in a free, open-source studio for Windows, macOS and Linux. Pair a browser to control your projects and listen on Android.">
   <meta name="twitter:image" content="https://vibedaw.org/og.png">
   <meta name="twitter:image:alt" content="Vibe logo and the Last Light arrangement above the words “The open-source agentic DAW”.">
   <link rel="icon" href="mark.svg" type="image/svg+xml">
@@ -30,11 +30,21 @@
   <link rel="stylesheet" href="project-footer.css">
   <script src="brand/wordmark.js" defer></script>
   <script src="downloads.js" defer></script>
+  <script src="language.js" defer></script>
   <script src="landing.js" defer></script>
 </head>
 <body id="top">
   <main>
     <div class="hero">
+      <div class="preferences">
+        <a class="remote-link" href="/remote/">Open Browser Remote</a>
+        <select id="language" aria-label="Language">
+          <option value="system">System</option>
+          <option value="en">English</option>
+          <option value="es">Español</option>
+          <option value="zh-Hans">简体中文</option>
+        </select>
+      </div>
       <svg aria-hidden="true" width="0" height="0" class="symbols">
         <path id="save" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round" d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>
       </svg>
@@ -211,6 +221,8 @@
     <section class="phone" aria-labelledby="phone">
       <h2 id="phone">Vibe on <span class="ink">your phone.</span></h2>
       <p>Stream your own mixes, save playlists offline and skip tracks from the Lock Screen. Hear something to change? Leave a timed note for Cue.</p>
+      <p>Pair from Android or any supported browser. Add Vibe to your home screen for quick access.</p>
+      <a class="remote-link" href="/remote/">Open Browser Remote</a>
       <div class="phones">
         <div class="notice"><strong>Vibe</strong><small>now</small><span>The iPhone app is in testing.</span></div>
         <img src="phone-prompter.webp" width="585" height="1266" loading="lazy" alt="The current line highlighted above the next two lines in the phone teleprompter.">

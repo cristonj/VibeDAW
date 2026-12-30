@@ -249,7 +249,7 @@ pub struct Groove {
     pub steps: Vec<(f32, f32)>,
 }
 impl Groove {
-    pub(super) fn valid(&self) -> bool {
+    pub(crate) fn valid(&self) -> bool {
         self.name.len() <= 256
             && (0.03125..=4.).contains(&self.grid)
             && (1..=256).contains(&self.steps.len())

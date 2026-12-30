@@ -35,7 +35,7 @@ import { dismisses, friendly, type Item } from "./state";
 import { c, font, type } from "./theme";
 import { IconCheck, type Icon } from "./icons";
 export type Routes = {
-  Songs: undefined;
+  Songs: { pairAgain?: boolean } | undefined;
   Song: Item & { focusTrack?: number; startTime?: number };
   Thread: {
     id: string;
@@ -89,10 +89,12 @@ export function Txt({
   color?: string;
   style?: StyleProp<TextStyle>;
 }) {
+  const heading = role === "title" || role === "largeTitle" || role === "display";
   return (
     <Text
+      accessibilityRole={heading ? "header" : undefined}
       {...props}
-      style={[{ fontFamily: font[weight], color }, type[role], style]}
+      style={[{ fontFamily: heading ? font.heading : font[weight], color }, type[role], style]}
     />
   );
 }
@@ -319,15 +321,16 @@ export function Section({
         flexDirection: "row",
         alignItems: "center",
         gap: 10,
+        flexWrap: "wrap",
         paddingHorizontal: 20,
-        minHeight: 34,
+        minHeight: 38,
       }}
     >
       <Txt
         accessibilityRole="header"
-        role="label"
-        weight="medium"
-        color={c.muted}
+        role="body"
+        weight="bold"
+        style={{ flexShrink: 1 }}
       >
         {title}
       </Txt>

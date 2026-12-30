@@ -85,11 +85,11 @@ impl Range {
     }
     pub fn menu(&mut self, ui: &mut Ui, s: &mut Studio) {
         ui.add(switch(&mut self.lane, "Tempo and key lane", MINT));
-        if menu::clicked(ui, "Find and replace") {
+        if menu::clicked(ui, "Find and Replace") {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(Id::new("find-song"), true));
         }
-        if menu::clicked(ui, "Check song") {
+        if menu::clicked(ui, "Check Song") {
             ui.ctx()
                 .data_mut(|d| d.insert_temp(Id::new("check-song"), true));
         }
@@ -213,7 +213,7 @@ impl Range {
                 }
                 *b
             });
-            if menu::clicked(ui, "Add tempo point") {
+            if menu::clicked(ui, "Add Tempo Point") {
                 change = Some((None, b, Some(now(b)), false))
             }
             context::submenu(ui, "Set key here", |ui| {
@@ -355,7 +355,7 @@ impl Range {
                 Sense::click(),
             )
             .context_menu(|ui| {
-                context::submenu(ui, "Change key", |ui| {
+                context::submenu(ui, "Change Key", |ui| {
                     let id = hit.id.with(("key change", i));
                     if let Some(key) = key_picker::key_picker(ui, id, &t.key, &s.project) {
                         key_change = Some((t.beat, Some(key)))
@@ -382,8 +382,8 @@ impl Range {
 pub(super) fn windows(ui: &mut Ui, s: &mut Studio) {
     let ctx = ui.ctx();
     for (name, title) in [
-        ("find-song", "Find and replace"),
-        ("check-song", "Check song"),
+        ("find-song", "Find and Replace"),
+        ("check-song", "Check Song"),
     ] {
         let id = Id::new(name);
         let find = name == "find-song";

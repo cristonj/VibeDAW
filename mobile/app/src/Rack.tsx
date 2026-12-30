@@ -27,7 +27,9 @@ export function Rack({
   song,
   save,
   close,
+  reloadSong,
 }: {
+  reloadSong: () => void;
   song: Song;
   save: (edit: SongEdit) => Promise<void>;
   close: () => void;
@@ -187,7 +189,10 @@ export function Rack({
         {!!(error || lost) && <Notice message={error || lost} />}
         {!data ? (
           lost ? (
-            <Button label="Retry" on={() => reload(retry + 1)} />
+            <Button label="Retry" on={() => {
+              reloadSong();
+              reload(retry + 1);
+            }} />
           ) : (
             <ActivityIndicator />
           )

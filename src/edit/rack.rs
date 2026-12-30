@@ -81,6 +81,20 @@ pub fn set_rack_step(
     step: f32,
     velocity: Option<f32>,
 ) -> Result<Option<usize>> {
+    if let Some((j, _)) = holder(track(p, i)?, beat) {
+        links::editable_notes(p, &[(i, j)])?;
+    }
+    write_step(p, (i, pitch), beat, step, velocity)
+}
+
+// Batch fills validate linked destinations once for the entire row.
+fn write_step(
+    p: &mut Project,
+    (i, pitch): (usize, u8),
+    beat: f32,
+    step: f32,
+    velocity: Option<f32>,
+) -> Result<Option<usize>> {
     ensure!(
         pitch < 128 && (0. ..MAX_BEATS).contains(&beat) && step >= MIN_NOTE_BEATS,
         "Choose a step inside the song"
@@ -89,6 +103,7 @@ pub fn set_rack_step(
     let (from, to) = (p.meter.bar_start(bar), p.meter.bar_end(bar).min(MAX_BEATS));
     track(p, i)?;
     let t = &mut p.tracks[i];
+    ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
     ensure!(
         !t.bus && t.sound != Sound::Audio,
         "Steps need an instrument or drum track"
@@ -138,36 +153,147 @@ pub fn set_rack_step(
     Ok(Some(j))
 }
 
-/// Clear a line between two beats, then place a hit every `every` steps.
-/// Zero only clears.
+/// Replace one row with a repeating rhythm, or clear it with None.
 pub fn fill_rack_row(
     p: &mut Project,
     row: (usize, u8),
     range: std::ops::Range<f32>,
     step: f32,
-    every: usize,
+    rhythm: Option<chain::Rhythm>,
     velocity: f32,
 ) -> Result<String> {
+    if let Some(r) = rhythm {
+        r.check()?;
+    }
     ensure!(step >= 1. / 64., "Choose a longer step");
+    ensure!(
+        range.start >= 0. && range.start < range.end && range.end <= MAX_BEATS,
+        "Choose a row inside the song"
+    );
     let steps = ((range.end - range.start) / step - 1e-3).ceil().max(0.) as usize;
+    let t = track(p, row.0)?;
+    let mut ids: Vec<_> = (0..steps)
+        .filter_map(|k| holder(t, range.start + k as f32 * step))
+        .map(|(j, _)| (row.0, j))
+        .collect();
+    ids.dedup();
+    links::editable_notes(p, &ids)?;
+    let mut draft = p.clone();
     for k in 0..steps {
         let beat = range.start + k as f32 * step;
-        let hit = every > 0 && k % every == 0;
-        set_rack_step(p, row, beat, step, None)?;
+        let hit = rhythm.is_some_and(|r| r.hit(k));
+        write_step(&mut draft, row, beat, step, None)?;
         if hit {
-            set_rack_step(p, row, beat, step, Some(velocity))?;
+            write_step(&mut draft, row, beat, step, Some(velocity))?;
         }
     }
-    Ok(if every == 0 {
-        "Cleared the row".into()
-    } else {
-        format!("Filled every {every} steps")
+    // Subtracting the clip start gives the same triplet slightly different
+    // local times in different bars. Only tolerate this on the filled row.
+    // sync_links then copies one exact result to every linked instance.
+    links::check_linked_notes(&draft, &ids, |a, b| {
+        a == b
+            || (a.pitch == row.1
+                && (a.start - b.start).abs() < racks::NEAR
+                && (a.duration - b.duration).abs() < racks::NEAR
+                && *a
+                    == Note {
+                        start: a.start,
+                        duration: a.duration,
+                        ..*b
+                    })
+    })?;
+    sync_links(p, &mut draft);
+    draft.validate()?;
+    *p = draft;
+    Ok(match rhythm {
+        None => "Cleared the row".into(),
+        Some(r) => format!("Filled {} hits per {} steps", r.hits, r.steps),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn linked_triplets_keep_the_same_local_timing_in_every_bar() -> Result<()> {
+        for start in [0., 1000., 4000.] {
+            for steps in [6usize, 12, 24] {
+                let step = 4. / steps as f32;
+                let mut p = Project::default();
+                let mut t = Track::new("Kit", Sound::Drums);
+                for bar in 0..2 {
+                    t.clips.push(Clip::new("Bar", start + bar as f32 * 4., 4.));
+                }
+                p.tracks.push(t);
+                link(&mut p, &[(0, 0), (0, 1)])?;
+                let fill = |p: &mut Project, n| {
+                    fill_rack_row(
+                        p,
+                        (0, 42),
+                        start..start + 8.,
+                        step,
+                        Some(chain::Rhythm::every(n)),
+                        0.7,
+                    )
+                };
+                for n in [1, 2, 4] {
+                    if !steps.is_multiple_of(usize::from(n)) {
+                        continue;
+                    }
+                    fill(&mut p, n)?;
+                    let clips = &p.tracks[0].clips;
+                    assert_eq!(clips[0].notes.len(), steps / usize::from(n));
+                    assert_eq!(clips[0].notes, clips[1].notes);
+                }
+                let before = p.clone();
+                assert!(fill(&mut p, 5).unwrap_err().to_string().contains("unlink"));
+                assert_eq!(p, before);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rack_fill_must_fit_every_linked_copy() -> Result<()> {
+        let mut p = Project::default();
+        let mut t = Track::new("Kit", Sound::Drums);
+        t.clips.push(Clip::new("Bar", 0., 4.));
+        t.clips.push(Clip::new("Bar", 4., 4.));
+        p.tracks.push(t);
+        link(&mut p, &[(0, 0), (0, 1)])?;
+        let fill = |p: &mut Project, n| {
+            fill_rack_row(
+                p,
+                (0, 42),
+                0.0..8.,
+                0.25,
+                Some(chain::Rhythm::every(n)),
+                0.7,
+            )
+        };
+        let before = p.clone();
+        assert!(fill(&mut p, 3).unwrap_err().to_string().contains("unlink"));
+        assert_eq!(p, before);
+        fill(&mut p, 4)?;
+        assert_eq!(p.tracks[0].clips[0].notes.len(), 4);
+        assert_eq!(p.tracks[0].clips[0].notes, p.tracks[0].clips[1].notes);
+        let mut frozen = Track::new("Frozen", Sound::Drums);
+        frozen.clips.push(Clip::new("Copy", 0., 4.));
+        p.tracks.push(frozen);
+        link(&mut p, &[(0, 0), (1, 0)])?;
+        p.tracks[1].frozen = Some(Frozen::single(0));
+        let before = p.clone();
+        assert!(
+            fill(&mut p, 2)
+                .unwrap_err()
+                .to_string()
+                .contains("Unfreeze Frozen")
+        );
+        assert!(set_rack_step(&mut p, (0, 42), 0., 0.25, None).is_err());
+        assert_eq!(p, before);
+        Ok(())
+    }
 
     #[test]
     fn steps_are_notes_in_clips_across_tracks() {
@@ -223,13 +349,21 @@ mod tests {
         );
         let c = &p.tracks[0].clips[2];
         assert_eq!((c.start, c.end(), c.notes[0].start), (1., 3., 1.));
-        fill_rack_row(&mut p, row, 0.0..8., 0.25, 4, 0.7).unwrap();
+        fill_rack_row(
+            &mut p,
+            row,
+            0.0..8.,
+            0.25,
+            Some(chain::Rhythm::every(4)),
+            0.7,
+        )
+        .unwrap();
         p.validate().unwrap();
         let hits: Vec<_> = (0..32)
             .filter(|&k| rack_step(&p.tracks[0], 40, k as f32 * 0.25, 0.25).is_some())
             .collect();
         assert_eq!(hits, [0, 4, 8, 12, 16, 20, 24, 28]);
-        fill_rack_row(&mut p, row, 0.0..8., 0.25, 0, 0.7).unwrap();
+        fill_rack_row(&mut p, row, 0.0..8., 0.25, None, 0.7).unwrap();
         assert!(p.tracks[0].clips.iter().all(|c| c.notes.is_empty()));
     }
 }

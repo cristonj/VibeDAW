@@ -83,9 +83,9 @@ pub(super) fn opener(place: Place) -> Option<&'static str> {
         Place::ExportMenu => "Export",
         Place::ClipMenu => "Clip",
         Place::ToolsMenu => "Tools",
-        Place::Speakers => "Speakers and metering",
-        Place::SongKey => "Song key",
-        Place::TimeSignature => "Time signature",
+        Place::Speakers => "Speakers and Metering",
+        Place::SongKey => "Song Key",
+        Place::TimeSignature => "Time Signature",
         _ => return None,
     })
 }

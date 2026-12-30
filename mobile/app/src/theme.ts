@@ -34,6 +34,7 @@ export const font = {
   regular: "DMSans-Regular",
   medium: "DMSans-Medium",
   bold: "DMSans-Bold",
+  heading: "DMSans-ExtraBold",
   mono: Platform.OS === "ios" ? "ui-monospace" : "monospace",
 } as const;
 export const type = {
@@ -43,8 +44,8 @@ export const type = {
   footnote: { fontSize: 14, lineHeight: 19 },
   body: { fontSize: 16, lineHeight: 23 },
   headline: { fontSize: 18, lineHeight: 23 },
-  title: { fontSize: 21, lineHeight: 28 },
-  largeTitle: { fontSize: 26, lineHeight: 32 },
+  title: { fontSize: 23, lineHeight: 30 },
+  largeTitle: { fontSize: 28, lineHeight: 35 },
   display: { fontSize: 32, lineHeight: 39, letterSpacing: -1.25 },
 } as const;
 /** DM Sans has no tabular figures, so ticking numbers use the system font. */

@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     edit::{
-        RackPattern, RackRow, fill_pattern_row, fill_rack_row, rack_rows, rack_step,
+        RackPattern, RackRow, chain::Rhythm, fill_pattern_row, fill_rack_row, rack_rows, rack_step,
         set_pattern_step, set_rack_step,
     },
     model::HexId,
@@ -449,6 +449,40 @@ impl Studio {
         crate::skin::context_menu(&hit, |ui| {
             let at = (row.track, row.pitch);
             let velocity = self.velocity;
+            let mut fill = None;
+            let mut custom = false;
+            super::tools_ui::submenu(ui, "Rhythm fill", |ui| {
+                ui.set_width(324.);
+                let saved = self.note_presets.rack_rhythm();
+                let key = Id::new(("rack rhythm", saved.steps, saved.hits, saved.rotate));
+                let mut rhythm = ui.data(|d| d.get_temp::<Rhythm>(key)).unwrap_or(saved);
+                if self.note_presets.cycles().next().is_some() {
+                    ui.ink_menu_button("From note chain", |ui| {
+                        ui.set_width(222.);
+                        ScrollArea::vertical().max_height(234.).show(ui, |ui| {
+                            ui.vertical_centered_justified(|ui| {
+                                for (name, r) in self.note_presets.cycles() {
+                                    if ui
+                                        .add(InkButton::new(name.clone()).truncate())
+                                        .on_hover_text(name)
+                                        .clicked()
+                                    {
+                                        rhythm = r;
+                                    }
+                                }
+                            });
+                        });
+                    });
+                }
+                super::tools_ui::rhythm_controls(ui, &mut rhythm);
+                ui.data_mut(|d| d.insert_temp(key, rhythm));
+                if primary(ui, "Fill row").clicked() {
+                    custom = true;
+                    ui.data_mut(|d| d.remove::<Rhythm>(key));
+                    fill = Some(Some(rhythm));
+                    ui.close();
+                }
+            });
             for (name, every) in [
                 ("Fill every step", 1),
                 ("Fill every 2 steps", 2),
@@ -457,14 +491,21 @@ impl Studio {
                 ("Clear row", 0),
             ] {
                 if menu_item(ui, name, None) {
-                    let range = range.clone();
-                    let to = self.rack.target();
-                    self.arrange_edit(|p| match to {
-                        Some((id, start)) => {
-                            fill_pattern_row(p, id, start, at, step, every, velocity)
-                        }
-                        None => fill_rack_row(p, at, range, step, every, velocity),
-                    });
+                    fill = Some((every > 0).then(|| Rhythm::every(every)));
+                }
+            }
+            if let Some(rhythm) = fill {
+                let to = self.rack.target();
+                let applied = self.arrange_edit(|p| match to {
+                    Some((id, start)) => fill_pattern_row(p, id, start, at, step, rhythm, velocity),
+                    None => fill_rack_row(p, at, range, step, rhythm, velocity),
+                });
+                if applied
+                    && custom
+                    && let Some(r) = rhythm
+                    && let Err(e) = self.note_presets.remember_rhythm(r)
+                {
+                    self.status = format!("Row filled. Could not save rhythm. {e}");
                 }
             }
             if !drums {

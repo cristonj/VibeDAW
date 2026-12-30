@@ -2,7 +2,10 @@ import { Rack } from "./Rack";
 import Takes from "./Takes";
 import { LoopSheet } from "./LoopSheet";
 import { barsLabel, loopSpan } from "./loop";
-import { supports } from "./connect";
+import { discover, supports } from "./connect";
+import { useLanguage } from "./Language";
+import { deviceUnlinked, recordingGate } from "./continuity";
+import { onReturn } from "./lifecycle";
 import { Key, feel, Bevel, edge } from "./Hardware";
 // Thread rows adapted from T3 Code mobile thread-list-items.tsx (ThreadRowLines,
 // ThreadRowStatus). See THIRD_PARTY.md.
@@ -14,7 +17,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  Modal,
   useWindowDimensions,
   View,
 } from "react-native";
@@ -90,7 +92,11 @@ function Studio({
   mix,
   mixError,
   mixFail,
+  recording,
+  lock,
 }: {
+  recording: boolean;
+  lock: (busy: boolean) => void;
   /** Mixer moves still on their way to the computer. */
   moves: Pending;
   mix: (track: number, patch: MixPatch) => void;
@@ -101,13 +107,12 @@ function Studio({
   song: Song;
   save: (e: SongEdit) => Promise<void>;
 } & Screen<"Song">) {
+  const { t } = useLanguage();
   const [tab, show] = useState<(typeof tabs)[number]>("Arrange");
   const [expanded, expand] = useState(false);
   const reading = tab === "Score" && expanded;
   const [rack, setRack] = useState(false),
     [looping, chooseLoop] = useState(false);
-  // Leaving the arrangement would cut a recording off.
-  const [recording, lock] = useState(false);
   const [told, tell] = useState("");
   useEffect(() => {
     if (!told) return;
@@ -148,7 +153,7 @@ function Studio({
     start,
     playing,
     time,
-    playable,
+    canStart,
     seek,
     toggle,
     pause,
@@ -177,9 +182,8 @@ function Studio({
   }>();
   const { height, width, fontScale } = useWindowDimensions();
   const [signal] = useState(createSignal);
-  const { undo, redo } = song;
-  // A mixer move that is still on its way can be undone too.
-  const undoable = undo ?? (moves.size ? "Mixer change" : null);
+  const undoable = moves.size ? null : song.undo;
+  const redo = moves.size ? null : song.redo;
   const steps = supports("undo");
   React.useLayoutEffect(
     () =>
@@ -250,7 +254,7 @@ function Studio({
     navigation.navigate("Thread", {
       id,
       thread: null,
-      title: "New thread",
+      title: "New Thread",
       song: name,
       item: { id, name, revision, bpm, updatedAt },
       duration,
@@ -310,7 +314,7 @@ function Studio({
           tone={playing ? c.primary : undefined}
           style={{ width: 40, minHeight: 40, paddingHorizontal: 0 }}
           on={toggle}
-          disabled={!playing && !pending && (!playable || !verified)}
+          disabled={!playing && !pending && !canStart}
         >
           {pending ? (
             <ActivityIndicator color={c.onPrimary} />
@@ -464,7 +468,7 @@ function Studio({
               weight="bold"
               color={tab === name ? c.foreground : c.muted}
             >
-              {name}
+              {name === "Cue" ? name : t(name)}
             </Txt>
           </Pressable>
         ))}
@@ -494,7 +498,7 @@ function Studio({
                   ...(selected?.kind === "midi"
                     ? [
                         [
-                          "Piano roll",
+                          "Piano Roll",
                           () =>
                             piano(
                               index,
@@ -553,14 +557,18 @@ function Studio({
               }}
             >
               <Txt role="title" weight="bold">
-                Start your arrangement
+                {t("Start Your Arrangement")}
               </Txt>
-              <Pressable onPress={() => piano(null, null)} style={s.pill}>
-                <Txt color={c.emerald}>Add a MIDI track</Txt>
-              </Pressable>
-              <Pressable onPress={() => show("Lyrics")} style={s.pill}>
-                <Txt>Write lyrics</Txt>
-              </Pressable>
+              {!recording && (
+                <>
+                  <Pressable onPress={() => piano(null, null)} style={s.pill}>
+                    <Txt color={c.emerald}>{t("Add a MIDI Track")}</Txt>
+                  </Pressable>
+                  <Pressable onPress={() => show("Lyrics")} style={s.pill}>
+                    <Txt>{t("Write Lyrics")}</Txt>
+                  </Pressable>
+                </>
+              )}
             </View>
           )}
           {compact && (
@@ -610,6 +618,8 @@ function Studio({
       )}
       {tab === "Lyrics" && (
         <Lyrics
+          recording={recording}
+          lock={lock}
           song={song}
           time={time}
           playing={playing}
@@ -659,20 +669,15 @@ function Studio({
           </View>
         </View>
       )}
-      {rack && <Rack song={song} save={save} close={() => setRack(false)} />}
+      {rack && <Rack song={song} reloadSong={reload} save={save} close={() => setRack(false)} />}
       {editor && (
-        <Modal
-          visible
-          animationType="slide"
-          onRequestClose={() => edit(undefined)}
-        >
           <Midi
             song={song}
             {...editor}
             save={save}
             close={() => edit(undefined)}
           />
-        </Modal>
+
       )}
       {tab === "Cue" && <Threads song={song} navigation={navigation} />}
     </View>
@@ -711,6 +716,7 @@ const Threads = React.memo(function Threads({
           }
         } catch (e) {
           if (alive) fail(explain(e));
+          if (deviceUnlinked(explain(e))) return;
         }
         if (alive) timer = setTimeout(load, 4000);
       }
@@ -728,7 +734,7 @@ const Threads = React.memo(function Threads({
     navigation.navigate("Thread", {
       id,
       thread: r?.thread ?? null,
-      title: r?.title ?? "New thread",
+      title: r?.title ?? "New Thread",
       song: name,
       item: { id, name, bpm, updatedAt, revision },
       duration,
@@ -745,11 +751,14 @@ const Threads = React.memo(function Threads({
           compact
           light
           icon={icons.MessageSquarePlus}
-          label={drafts.read(id, null) ? "Continue draft" : "New thread"}
+          label={drafts.read(id, null) ? "Continue draft" : "New Thread"}
           on={() => open()}
         />
       </Section>
       {!!error && <Notice message={error} />}
+      {deviceUnlinked(error) && (
+        <Button label="Pair Again" on={() => navigation.popTo("Songs", { pairAgain: true })} />
+      )}
       {(snapshot || !!query) && (
         <Search
           label={
@@ -841,6 +850,13 @@ export default function SongScreen(props: Screen<"Song">) {
 function OpenSong(props: Screen<"Song">) {
   const { id, name, bpm, revision } = props.route.params;
   const generation = useRef(0);
+  const [recording, setRecording] = useState(false);
+  const [gate] = useState(recordingGate);
+  const lock = useCallback((busy: boolean) => {
+    // The permission dialog can activate the app before React re-renders.
+    if (gate.set(busy)) refresh((n) => n + 1);
+    setRecording(busy);
+  }, [gate]);
   const [song, set] = useState<Song | undefined>(() => cachedSong(id)),
     [error, fail] = useState(""),
     [verified, verify] = useState(false),
@@ -900,17 +916,22 @@ function OpenSong(props: Screen<"Song">) {
     return () => listener.remove();
   }, [edits]);
   useFocusEffect(
+    useCallback(() => onReturn(() => {
+      if (!gate.defer()) refresh((n) => n + 1);
+    }), [gate]),
+  );
+  useFocusEffect(
     useCallback(() => {
       const token = ++generation.current;
       const live = () => generation.current === token;
       fail("");
-      verify(false);
       async function load() {
         let cached = cachedSong(id);
         const disk = cached ? undefined : diskSong(id).catch(() => undefined);
         // Edits still on their way finish first, so this never brings back an
         // older song.
         const response = edits.turn(async () => {
+          await discover().catch(() => {});
           const known = (cached = cachedSong(id) ?? cached);
           const r = await call<{ song?: Song; unchanged?: boolean }>({
             type: "song",
@@ -921,8 +942,11 @@ function OpenSong(props: Screen<"Song">) {
                 : known?.revision,
           });
           const next = refreshedSong(cached, r);
+          if (!live() || gate.defer()) return;
           edits.accept(next);
-          return next;
+          remember(next);
+          set(next);
+          verify(true);
         });
         // The network and protected local storage race. A late read must never replace fresh data.
         let finished = false;
@@ -933,14 +957,13 @@ function OpenSong(props: Screen<"Song">) {
           }
         });
         try {
-          const next = await response;
-          if (!live()) return;
+          await response;
           finished = true;
-          remember(next);
-          set(next);
-          verify(true);
         } catch (e) {
-          if (live()) fail(explain(e));
+          if (live() && !gate.defer()) {
+            verify(false);
+            fail(explain(e));
+          }
         }
       }
       void load();
@@ -948,7 +971,7 @@ function OpenSong(props: Screen<"Song">) {
         generation.current++;
         void edits.flush();
       };
-    }, [id, retry, edits]),
+    }, [id, retry, edits, gate]),
   );
   const save = useCallback(
     async (edit: SongEdit) => {
@@ -997,7 +1020,9 @@ function OpenSong(props: Screen<"Song">) {
                     : "Checking for changes…"}
             </Txt>
           </View>
-          {!!error && <Button label="Retry" on={() => refresh((n) => n + 1)} />}
+          {deviceUnlinked(error) ? (
+            <Button label="Pair Again" on={() => props.navigation.popTo("Songs", { pairAgain: true })} />
+          ) : !!error && <Button label="Retry" on={() => refresh((n) => n + 1)} />}
         </View>
       )}
       {song && (
@@ -1007,6 +1032,8 @@ function OpenSong(props: Screen<"Song">) {
           verified={verified}
           reload={() => refresh((n) => n + 1)}
           save={save}
+          recording={recording}
+          lock={lock}
           moves={pending}
           mix={mix}
           mixError={mixError}

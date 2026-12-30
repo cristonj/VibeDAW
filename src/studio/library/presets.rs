@@ -73,8 +73,8 @@ impl Studio {
             return;
         };
         let (heading, now) = match &naming.task {
-            Task::Save(..) => ("Save effects", None),
-            Task::Rename(path) => ("Rename preset", path.file_stem()),
+            Task::Save(..) => ("Save Effects", None),
+            Task::Rename(path) => ("Rename Preset", path.file_stem()),
         };
         let now = now.map(|s| s.to_string_lossy().into_owned());
         let mut open = true;

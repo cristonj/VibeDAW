@@ -262,7 +262,7 @@ impl Studio {
                 .min_scrolled_height(height)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
-                    if action_item(ui, "Find any action…", &self.key_hint(Hotkey::Palette)) {
+                    if action_item(ui, "Find Any Action…", &self.key_hint(Hotkey::Palette)) {
                         self.palette.open = true;
                         ui.close();
                     }
@@ -312,7 +312,7 @@ impl Studio {
                     ui.separator();
                     if export {
                         self.stem_menu(ui);
-                        if action_item(ui, "Export audio…", &self.key_hint(Hotkey::Export)) {
+                        if action_item(ui, "Export Audio…", &self.key_hint(Hotkey::Export)) {
                             self.queue(Action::Wav);
                             ui.close();
                         }
@@ -324,7 +324,7 @@ impl Studio {
                         ui.separator();
                     }
                     let nested_score = height < 580. && export && history;
-                    if !nested_score && action_item(ui, "Sheet music…", "") {
+                    if !nested_score && action_item(ui, "Sheet Music…", "") {
                         self.open_score(ui.ctx());
                         ui.close();
                     }
@@ -369,7 +369,7 @@ impl Studio {
                             self.midi_scope(ui);
                         }
                         if nested_score
-                            && crate::editor::context::item(ui, "Sheet music…", "", None)
+                            && crate::editor::context::item(ui, "Sheet Music…", "", None)
                         {
                             self.open_score(ui.ctx());
                             ui.close();
@@ -430,7 +430,7 @@ impl Studio {
                         ui.ctx().open_url(OpenUrl::new_tab(super::settings::GUIDE));
                         ui.close();
                     }
-                    if action_item(ui, "Control sounds…", "") {
+                    if action_item(ui, "Control Sounds…", "") {
                         self.sounds.open = true;
                         ui.close();
                     }
@@ -573,12 +573,12 @@ impl Studio {
             WidgetInfo::labeled(
                 WidgetType::Button,
                 ui.is_enabled(),
-                format!("Time signature · {current}"),
+                format!("Time Signature · {current}"),
             )
         });
         let hit = hit
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Time signature · Edit from this bar or choose another");
+            .on_hover_text("Time Signature · Edit from this bar or choose another");
         let draft = hit.id.with("draft");
         // Freeze the target bar while the transport keeps playing.
         if hit.clicked() {
@@ -602,7 +602,7 @@ impl Studio {
                 let meter = &self.project.meter;
                 ui.set_width(276.);
                 ui.spacing_mut().item_spacing = vec2(5., 8.);
-                if dialogs::title_row(ui, "Time signature", 11.) {
+                if dialogs::title_row(ui, "Time Signature", 11.) {
                     ui.close();
                 }
                 ui.horizontal(|ui| {

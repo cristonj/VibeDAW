@@ -48,9 +48,9 @@ mod compare;
 
 const ROW: f32 = 48.;
 const COMPARE: &str = "Compare with current";
-const REVIEW: &str = "Review edits";
+const REVIEW: &str = "Review Edits";
 const REVERT: &str = "Revert checkpoint";
-const FORK: &str = "New version from here";
+const FORK: &str = "New Version from here";
 const NAME: &str = "Name this";
 
 /// Opaque keycaps. Translucent dialog buttons look flat over a dark song.
@@ -623,7 +623,7 @@ fn switcher(ui: &mut Ui, h: &mut Timeline, p: &Project, open: bool) {
             });
         }
         ui.separator();
-        if item(ui, Icon::Plus, "New version").clicked() {
+        if item(ui, Icon::Plus, "New Version").clicked() {
             h.prompt = Some(("branch".into(), "HEAD".into(), String::new()));
         }
         if current != "Main" {
@@ -658,10 +658,10 @@ fn prompt(ctx: &Context, h: &mut Timeline, p: &Project) {
     let mut open = true;
     let mut submit = false;
     let heading = match op.as_str() {
-        "tag" => "Name this checkpoint",
-        "recover" => "Recover version",
-        "rename" => "Rename version",
-        _ => "New version",
+        "tag" => "Name This Checkpoint",
+        "recover" => "Recover Version",
+        "rename" => "Rename Version",
+        _ => "New Version",
     };
     studio_window(ctx, heading, &mut open, 320., |ui| {
         raise(ui);

@@ -41,6 +41,15 @@ impl Section {
         let mut song = source.clone();
         for t in &mut song.tracks {
             t.clips.retain(|c| self.ids.contains(&c.id.0));
+            // The selection already isolates a trial. An unrelated mixer solo
+            // would silence the selected tracks after its own clips were removed.
+            if self.trial {
+                t.solo = false;
+            }
+            // A frozen print plays independently of the clip list.
+            if t.clips.is_empty() && t.frozen.is_some() {
+                t.disabled = true;
+            }
         }
         song.repeat = self.looping;
         song.loop_start = start;
@@ -381,9 +390,45 @@ fn a_comparison_switches_sides_in_place_and_leaves_the_song_alone() {
     assert!(s.project == before && !s.history.can_undo());
 }
 #[test]
+fn trial_plays_both_versions_with_an_unrelated_solo() -> anyhow::Result<()> {
+    let mut p = Project::default();
+    let mut lead = Track::new("Lead", Sound::Keys);
+    let mut c = Clip::new("Selection", 0., 1.);
+    c.add(60, 0., 0.75, 0.8);
+    let section = Section {
+        ids: [c.id.0].into(),
+        looping: true,
+        origin: 0.,
+        trial: true,
+        card: None,
+        version: None,
+    };
+    lead.clips.push(c);
+    p.tracks.push(lead);
+    let mut other = Track::new("Other", Sound::Bass);
+    other.solo = true;
+    p.tracks.push(other);
+    let render = |p: &Project| {
+        let isolated = section.song(p).unwrap();
+        crate::audio::render_range(&isolated, 0., 0.25, None, true, &|| false)
+    };
+    let before = render(&p)?;
+    let mut after = p.clone();
+    after.tracks[0].clips[0].notes[0].pitch += 7;
+    let edited = render(&after)?;
+    for samples in [&before, &edited] {
+        assert!(samples.iter().flatten().any(|x| x.abs() > 1e-5));
+    }
+    assert_ne!(before, edited);
+    assert!(p.tracks[1].solo && after.tracks[1].solo);
+    Ok(())
+}
+
+#[test]
 fn selection_tracks_edits_without_changing_song_loop() {
     let mut p = Project::demo();
     let id = p.tracks[0].clips[0].id.0;
+    p.tracks[1].frozen = Some(Frozen::single(0));
     let section = Section {
         ids: [id].into(),
         looping: true,
@@ -398,6 +443,8 @@ fn selection_tracks_edits_without_changing_song_loop() {
         c.start = beat;
         c.length = 2.;
         let preview = section.song(&p).unwrap();
+        assert!(preview.tracks[1].disabled);
+        assert!(!p.tracks[1].disabled);
         assert_eq!(
             (preview.loop_start, preview.loop_end, preview.repeat),
             (beat, beat + 2., true)

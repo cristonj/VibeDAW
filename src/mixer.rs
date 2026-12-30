@@ -358,7 +358,7 @@ impl Studio {
         if !on {
             icon(p, face.center() - vec2(18., 0.), Icon::Plus, ink);
         }
-        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, called("VST 3 plug-ins")));
+        hit.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, called("VST 3 Plug-ins")));
         if hit
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("Manage VST 3 instruments and effects")

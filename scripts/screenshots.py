@@ -27,6 +27,7 @@ VIEWS = (
     ("automation", "automation", True, "automation", (1, 500, 890, 812)),
     ("accepted", "accepted", False, "accepted", (0, 556, 1288, 1039)),
     ("roll", "roll", False, "piano", (1, 558, 1356, 1041)),
+    ("note-chain", "roll", True, "note-chain", (225, 82, 1025, 768)),
     ("lyric", "song", True, "lyrics", (1, 500, 890, 812)),
     ("lyric-files", "lyric-files", True, "lyric-files", (20, 140, 583, 513)),
     ("drums", "drums", True, "drums", (1, 500, 890, 812)),
@@ -64,13 +65,13 @@ def capture(exe, folder):
         elif name == "roll":
             env["VIBE_TRAY"] = "388"
         # These views use Afterglow or their own timed lyric fixtures.
-        if name not in ("drums", "threads", "suggestion", "prompter"):
+        if name not in ("drums", "threads", "suggestion", "prompter", "note-chain"):
             env["VIBE_SONG"] = str(ROOT / "examples/last-light/last-light.vibe")
         if name == "lyric":
             env["VIBE_DOCK"] = "cues"
         elif name == "rack":
             env["VIBE_DOCK"] = "rack"
-        elif name in ("history", "score"):
+        elif name in ("history", "score", "note-chain"):
             env["VIBE_MENU"] = name
         if compact:
             env["VIBE_COMPACT"] = "1"

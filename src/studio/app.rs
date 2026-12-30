@@ -78,6 +78,8 @@ pub struct Studio {
     pub(crate) edits: std::cell::RefCell<crate::editor::audio::work::Slot>,
     /// An audio tool being set up.
     pub(crate) trial: Option<crate::editor::audio::trial::Trial>,
+    pub(crate) note_chain: Option<crate::editor::tools_ui::Panel>,
+    pub(crate) note_presets: crate::editor::tools_ui::Library,
     pub(super) exports: super::exports::Exports,
     /// Work that failed, shown until it is dismissed or something succeeds.
     pub(crate) failure: Option<String>,
@@ -279,6 +281,8 @@ impl Studio {
             prompt: Default::default(),
             section: None,
             trial: None,
+            note_chain: None,
+            note_presets: crate::editor::tools_ui::Library::load(),
             glow: Default::default(),
             guide: Default::default(),
             roll_focus: true,

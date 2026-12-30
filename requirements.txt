@@ -1,0 +1,2 @@
+# Browser home-screen icon for the portal build.
+Pillow>=11.3

@@ -4,6 +4,8 @@ export default {
   owner: "crisj",
   version: "2.0.0",
   scheme: "vibe",
+  web: { bundler: "metro", output: "single" },
+  experiments: { baseUrl: "/remote" },
   icon: "./assets/icon.png",
   userInterfaceStyle: "dark",
   plugins: [

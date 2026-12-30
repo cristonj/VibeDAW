@@ -30,9 +30,9 @@ impl Studio {
             Layout::left_to_right(Align::Center),
             |ui| {
                 let editor = match sound {
-                    Some(Sound::Drums) => "Step grid",
+                    Some(Sound::Drums) => "Step Grid",
                     Some(Sound::Audio) => "Audio",
-                    _ => "Piano roll",
+                    _ => "Piano Roll",
                 };
                 let width = ui.available_width();
                 let compact = width < 690.;
@@ -45,7 +45,7 @@ impl Studio {
                     (Dock::Rack, "Rack"),
                     (Dock::Mixer, "Mixer"),
                     (Dock::Automation, "Automation"),
-                    (Dock::Cues, "Notes & lyrics"),
+                    (Dock::Cues, "Notes & Lyrics"),
                 ];
                 let single = width < 610.;
                 if single {
@@ -110,7 +110,7 @@ impl Studio {
                     if self.dock == Dock::Cues
                         && ui.available_width() > 177.
                         && ui
-                            .add(InkButton::new("Sheet music"))
+                            .add(InkButton::new("Sheet Music"))
                             .clicked()
                     {
                         self.open_score(ui.ctx());
@@ -127,7 +127,7 @@ impl Studio {
                         return;
                     }
                     if self.dock == Dock::Editor && self.selected().is_some() {
-                        if !matches!(sound, Some(Sound::Drums | Sound::Audio)) {
+                        if sound != Some(Sound::Audio) {
                             self.piano_tools(ui);
                         }
                         if control(

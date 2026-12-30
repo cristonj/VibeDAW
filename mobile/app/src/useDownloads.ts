@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Platform, Settings } from "react-native";
+import { Alert, Platform } from "react-native";
 import { call, demo } from "./connect";
 import type { Item } from "./state";
 import { explain } from "./ui";
@@ -23,18 +23,8 @@ export type Transfer = {
   kind: "keep" | "remove";
 };
 
-export function storage(key: string, write?: string) {
-  try {
-    if (Platform.OS === "ios") {
-      if (write !== undefined) Settings.set({ [key]: write });
-      else return Settings.get(key);
-    } else if (Platform.OS === "web" && typeof localStorage !== "undefined") {
-      if (write !== undefined) localStorage.setItem(key, write);
-      else return localStorage.getItem(key);
-    }
-  } catch {}
-  return null;
-}
+import { storage } from "./storage";
+export { storage };
 
 /** The same song can be visible in the library and in a playlist. */
 export function downloadLabel(
@@ -168,9 +158,13 @@ export function useDownloads(canMatch: boolean) {
 
   function removeSongs(ids: string[], playlistId: string | null) {
     const count = ids.length;
-    Alert.alert(
-      count === 1 ? "Remove this download?" : "Remove " + count + " downloads?",
-      "This removes the audio from this phone, including in other playlists. Your computer’s files stay untouched.",
+    const title = count === 1 ? "Remove this download?" : "Remove " + count + " downloads?";
+    const detail = "This removes the audio from this device, including in other playlists. Your computer’s files stay untouched.";
+    if (Platform.OS === "web") {
+      if (window.confirm(title + "\n\n" + detail)) void run(ids, playlistId);
+      return;
+    }
+    Alert.alert(title, detail,
       [
         { text: "Cancel", style: "cancel" },
         {
