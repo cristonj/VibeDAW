@@ -2,7 +2,13 @@
 use super::*;
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io::Write, path::PathBuf};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::PathBuf,
+    sync::{Arc, mpsc},
+    thread,
+};
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 pub(super) const NAME: usize = 40;
@@ -58,11 +64,69 @@ impl Saved {
     }
 }
 
+/// One writer orders changes across tabs and finishes pending saves on exit.
+/// Hold the inter-process lock across the stale-file check and atomic replace.
+struct Writer {
+    send: Option<mpsc::Sender<Arc<Saved>>>,
+    reply: mpsc::Receiver<Result<()>>,
+    join: Option<thread::JoinHandle<()>>,
+    pending: usize,
+}
+
+impl Writer {
+    fn start(path: PathBuf, mut previous: Arc<Saved>) -> Self {
+        let (tx, rx) = mpsc::channel::<Arc<Saved>>();
+        let (answer, reply) = mpsc::channel();
+        let join = thread::spawn(move || {
+            while let Ok(next) = rx.recv() {
+                let result = Self::write(&path, &previous, &next);
+                if result.is_ok() {
+                    previous = next;
+                }
+                let _ = answer.send(result);
+            }
+        });
+        Self {
+            send: Some(tx),
+            reply,
+            join: Some(join),
+            pending: 0,
+        }
+    }
+
+    fn write(path: &std::path::Path, previous: &Saved, next: &Saved) -> Result<()> {
+        std::fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
+        let lock = std::fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path.with_extension("lock"))?;
+        lock.try_lock()
+            .context("Note chains are in use by another window")?;
+        ensure!(
+            Library::read(path)? == *previous,
+            "Note chains changed elsewhere. Reopen Vibe before saving."
+        );
+        let data = serde_json::to_vec(next)?;
+        ensure!(data.len() as u64 <= LIMIT, "The note chain library is full");
+        crate::files::atomic(path, |file| Ok(file.write_all(&data)?))
+    }
+}
+impl Drop for Writer {
+    fn drop(&mut self) {
+        self.send.take();
+        if let Some(worker) = self.join.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Library {
-    path: Option<PathBuf>,
-    saved: Saved,
+    writer: Option<Writer>,
+    saved: Arc<Saved>,
     pub(super) error: Option<String>,
+    pub(super) draft: Option<Recipe>,
 }
 
 impl Library {
@@ -90,11 +154,14 @@ impl Library {
 
     fn open(path: PathBuf) -> Self {
         match Self::read(&path) {
-            Ok(saved) => Self {
-                path: Some(path),
-                saved,
-                error: None,
-            },
+            Ok(saved) => {
+                let saved = Arc::new(saved);
+                Self {
+                    writer: Some(Writer::start(path, saved.clone())),
+                    saved,
+                    ..Default::default()
+                }
+            }
             Err(_) => Self {
                 error: Some("Could not read note-chains.json. Saving is off.".into()),
                 ..Default::default()
@@ -102,28 +169,97 @@ impl Library {
         }
     }
 
+    pub(super) fn saving(&self) -> bool {
+        self.writer.as_ref().is_some_and(|w| w.pending > 0)
+    }
+
+    pub(super) fn poll(&mut self) -> Option<String> {
+        let writer = self.writer.as_mut()?;
+        while writer.pending > 0 {
+            let result = match writer.reply.try_recv() {
+                Ok(result) => result,
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    writer.pending = 1;
+                    Err(anyhow::anyhow!("Note chain writer stopped"))
+                }
+            };
+            writer.pending -= 1;
+            if let Err(e) = result {
+                let reason = format!("Could not save note chains. {e}");
+                self.error = Some(reason.clone());
+                return Some(reason);
+            }
+        }
+        None
+    }
+
+    #[cfg(test)]
+    fn flush(&mut self) -> Result<()> {
+        let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while self.saving() {
+            if let Some(e) = self.poll() {
+                anyhow::bail!("{e}");
+            }
+            ensure!(std::time::Instant::now() < limit, "Save timed out");
+            thread::yield_now();
+        }
+        Ok(())
+    }
+
     fn change(&mut self, f: impl FnOnce(&mut Saved)) -> Result<()> {
         if let Some(reason) = &self.error {
             anyhow::bail!("{reason}");
         }
         let mut next = self.saved.clone();
-        f(&mut next);
+        f(Arc::make_mut(&mut next));
         if self.saved == next {
             return Ok(());
         }
         next.check()?;
-        if let Some(path) = &self.path {
-            ensure!(
-                Self::read(path)? == self.saved,
-                "Note chains changed elsewhere. Reopen Vibe before saving."
-            );
-            let data = serde_json::to_vec(&next)?;
-            ensure!(data.len() as u64 <= LIMIT, "The note chain library is full");
-            std::fs::create_dir_all(path.parent().context("Missing settings folder")?)?;
-            crate::files::atomic(path, |file| Ok(file.write_all(&data)?))?;
+        if let Some(writer) = &mut self.writer {
+            writer
+                .send
+                .as_ref()
+                .context("Writer closed")?
+                .send(next.clone())
+                .map_err(|_| anyhow::anyhow!("Note chain writer stopped"))?;
+            writer.pending += 1;
         }
         self.saved = next;
         Ok(())
+    }
+
+    pub(in crate::editor) fn rack_rhythm(&self) -> Rhythm {
+        let Tool::Rhythm(r, _) = self.previous(rhythm()) else {
+            unreachable!()
+        };
+        r
+    }
+
+    // The rack borrows the cycle, leaving articulation and Last note chain alone.
+    pub(in crate::editor) fn remember_rhythm(&mut self, r: Rhythm) -> Result<()> {
+        let Tool::Rhythm(_, gate) = self.previous(rhythm()) else {
+            unreachable!()
+        };
+        self.change(|saved| {
+            saved.settings.retain(|t| !matches!(t, Tool::Rhythm(..)));
+            saved.settings.push(Tool::Rhythm(r, gate));
+        })
+    }
+
+    pub(in crate::editor) fn cycles(&self) -> impl Iterator<Item = (String, Rhythm)> + '_ {
+        self.chains().iter().flat_map(|(name, steps)| {
+            steps
+                .iter()
+                .enumerate()
+                .filter_map(move |(i, step)| match step.tool {
+                    Tool::Rhythm(r, _) if step.enabled => {
+                        Some((format!("{name} · step {}", i + 1), r))
+                    }
+                    _ => None,
+                })
+        })
     }
 
     pub(super) fn remember(&mut self, steps: &[Step]) -> Result<()> {
@@ -170,6 +306,31 @@ impl Library {
 }
 
 #[test]
+fn rack_and_roll_share_the_cycle_but_keep_the_gate_and_last_chain() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chains.json");
+    let mut bank = Library::open(path.clone());
+    let r = Rhythm {
+        steps: 11,
+        hits: 5,
+        rotate: 2,
+    };
+    let steps = [Tool::Short.into(), Tool::Rhythm(r, 0.4).into()];
+    bank.remember(&steps)?;
+    bank.save("Pulse", &steps)?;
+    assert_eq!(bank.rack_rhythm(), r);
+    assert_eq!(bank.cycles().next(), Some(("Pulse · step 2".into(), r)));
+    let rotated = Rhythm { rotate: 3, ..r };
+    bank.remember_rhythm(rotated)?;
+    drop(bank);
+    let again = Library::open(path);
+    assert_eq!(again.previous(rhythm()), Tool::Rhythm(rotated, 0.4));
+    assert_eq!(again.last(), steps);
+    assert_eq!(again.rack_rhythm(), rotated);
+    Ok(())
+}
+
+#[test]
 fn presets_reopen_with_their_own_groove_and_independent_values() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("chains.json");
@@ -190,6 +351,7 @@ fn presets_reopen_with_their_own_groove_and_independent_values() -> Result<()> {
     ];
     bank.remember(&chain)?;
     bank.save("  Live keys ", &chain)?;
+    bank.flush()?;
     let mut again = Library::open(path.clone());
     assert_eq!(again.chains()["Live keys"], chain);
     assert_eq!(again.last(), chain);
@@ -197,8 +359,11 @@ fn presets_reopen_with_their_own_groove_and_independent_values() -> Result<()> {
     assert_eq!(again.previous(Tool::Length(1.)), Tool::Length(2.));
     assert!(again.save("bad", &vec![Tool::Glue.into(); 9]).is_err());
     again.delete("Live keys")?;
+    again.flush()?;
     assert!(Library::open(path.clone()).chains().is_empty());
-    assert!(bank.save("stale", &chain).is_err());
+    bank.save("stale", &chain)?;
+    assert!(bank.flush().is_err());
+    assert!(Library::open(path.clone()).chains().is_empty());
     for invalid in [
         b"broken".as_slice(),
         br#"{"version":2,"chains":{},"last":[],"settings":[]}"#,

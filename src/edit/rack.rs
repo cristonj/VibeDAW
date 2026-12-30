@@ -89,6 +89,7 @@ pub fn set_rack_step(
     let (from, to) = (p.meter.bar_start(bar), p.meter.bar_end(bar).min(MAX_BEATS));
     track(p, i)?;
     let t = &mut p.tracks[i];
+    ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
     ensure!(
         !t.bus && t.sound != Sound::Audio,
         "Steps need an instrument or drum track"

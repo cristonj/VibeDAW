@@ -4,11 +4,11 @@ fn amount(ui: &mut Ui, name: &str, v: &mut f32, usual: f32) {
     slide(ui, name, v, 0.0..=1., usual, 100., "%");
 }
 
-fn integer(ui: &mut Ui, name: &str, value: &mut u8, min: u8, max: u8) {
+fn integer(ui: &mut Ui, name: &str, value: &mut u8, min: u8, max: u8, usual: u8) {
     let mut v = f32::from(*value);
     let range = f32::from(min)..=f32::from(max);
     ui.add_enabled_ui(min < max, |ui| {
-        slide(ui, name, &mut v, range, f32::from(min), 1., "");
+        crate::skin::parameters::whole(ui, name, &mut v, range, f32::from(usual.clamp(min, max)));
     });
     *value = v.round() as u8;
 }
@@ -34,11 +34,11 @@ fn interval(ui: &mut Ui, n: &mut i16, degrees: &mut bool, max: i16) {
 }
 
 pub(in crate::editor) fn rhythm_controls(ui: &mut Ui, r: &mut Rhythm) {
-    integer(ui, "Steps", &mut r.steps, 1, 32);
+    integer(ui, "Steps", &mut r.steps, 1, 32, 8);
     r.hits = r.hits.min(r.steps);
     r.rotate = r.rotate.min(r.steps - 1);
-    integer(ui, "Hits", &mut r.hits, 1, r.steps);
-    integer(ui, "Rotate", &mut r.rotate, 0, r.steps - 1);
+    integer(ui, "Hits", &mut r.hits, 1, r.steps, 3);
+    integer(ui, "Rotate", &mut r.rotate, 0, r.steps - 1, 0);
     pattern(ui, *r);
 }
 
@@ -66,9 +66,9 @@ pub(super) fn settings(ui: &mut Ui, t: &mut Tool, song: &Project) {
             offset,
             gain,
         } => {
-            integer(ui, "Every", every, 1, 32);
+            integer(ui, "Every", every, 1, 32, 4);
             *offset = (*offset).min(*every - 1);
-            integer(ui, "Offset", offset, 0, *every - 1);
+            integer(ui, "Offset", offset, 0, *every - 1, 0);
             pattern(
                 ui,
                 Rhythm {
@@ -85,7 +85,7 @@ pub(super) fn settings(ui: &mut Ui, t: &mut Tool, song: &Project) {
             spacing,
             decay,
         } => {
-            integer(ui, "Repeats", repeats, 1, 16);
+            integer(ui, "Repeats", repeats, 1, 16, 2);
             time(ui, "Spacing", spacing);
             slide(ui, "Velocity", decay, 0.01..=1., 0.6, 100., "%");
             label(
@@ -98,7 +98,12 @@ pub(super) fn settings(ui: &mut Ui, t: &mut Tool, song: &Project) {
             degrees,
             level,
         } => {
+            let old = *n;
             interval(ui, n, degrees, 24);
+            // Moving through unison should keep audition running.
+            if *n == 0 {
+                *n = -old.signum();
+            }
             slide(ui, "New voice", level, 0.01..=1., 0.7, 100., "%");
             label(
                 ui,
@@ -179,7 +184,7 @@ pub(super) fn settings(ui: &mut Ui, t: &mut Tool, song: &Project) {
             });
             time(ui, "Step", rate);
         }
-        Tool::Chop(parts) => integer(ui, "Steps", parts, 2, 32),
+        Tool::Chop(parts) => integer(ui, "Steps", parts, 2, 32, 2),
         Tool::Legato => label(
             ui,
             "Hold each note until the next attack or the end of the clip.",

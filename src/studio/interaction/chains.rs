@@ -41,7 +41,7 @@ fn selected_chain_previews_applies_once_and_undo_restores_linked_notes() {
     let draft = h.studio.note_preview().unwrap();
     h.click("Apply");
     assert!(h.studio.note_chain.is_none());
-    assert_eq!(h.studio.project, draft);
+    assert_eq!(h.studio.project, draft.song);
     let notes = &h.studio.selected().unwrap().notes;
     assert_eq!(notes.len(), 7);
     assert_eq!(notes[6], before.tracks[0].clips[0].notes[2]);
@@ -89,4 +89,101 @@ fn a_background_change_cannot_be_overwritten_by_a_preview() {
     h.settle(2);
     assert!(h.studio.note_chain.is_none());
     assert_eq!(h.pitches(), [60, 62, 67]);
+    h.studio.palette.open = true;
+    h.settle(3);
+    h.write("Resume draft");
+    h.key(Key::Enter);
+    assert!(h.settle(3).shows("1   Harmonize"));
+    h.key(Key::Escape);
+    assert!(h.studio.note_chain.is_none());
+    assert_eq!(h.pitches(), [60, 62, 67]);
+}
+
+#[test]
+fn unrelated_mix_edits_survive_a_chain_and_draft_selection_follows_the_results() {
+    let mut h = Harness::piano_roll([60, 64, 67]);
+    h.studio.note = Some(2);
+    h.studio.notes_selected.insert(2);
+    h.click("Tools");
+    h.click("Chop");
+    h.settle(3);
+    h.click("Add step");
+    h.settle(2);
+    h.click("Accent cycle");
+    h.studio.project.tracks[1].volume_db = -17.;
+    assert!(h.settle(2).shows("2   Accent cycle"));
+    let preview = h.studio.note_preview().unwrap();
+    assert!(preview.picked(0) && preview.picked(1) && !preview.picked(2));
+    assert_eq!(h.studio.note, Some(2));
+    h.click("Apply");
+    assert_eq!(h.studio.project.tracks[1].volume_db, -17.);
+    assert_eq!(h.studio.project, preview.song);
+    assert_eq!(h.studio.notes_selected, [0, 1].into_iter().collect());
+}
+
+#[test]
+fn a_named_preset_and_an_example_can_coexist_without_renaming_last_chain() {
+    let mut h = Harness::piano_roll([60, 64, 67]);
+    h.click("Tools");
+    h.click("Chop");
+    h.settle(3);
+    h.click("Name this chain");
+    h.write("Three in eight");
+    assert!(h.settle(2).shows("Three in eight"));
+    let save = *h.settle(2).spots("Save").last().unwrap();
+    h.click_at(save);
+    let saved = h.settle(2);
+    assert!(
+        saved.shows("Saved Three in eight"),
+        "save at {save:?}, {:?}",
+        h.studio
+            .note_actions()
+            .iter()
+            .map(|(s, _)| s)
+            .collect::<Vec<_>>()
+    );
+    h.click("Apply");
+    h.click("Tools");
+    h.click("Accent cycle");
+    h.settle(3);
+    h.click("Presets");
+    let menu = h.settle(3);
+    assert!(menu.shows("Saved") && menu.shows("Examples"));
+    h.click("Last note chain");
+    let out = h.settle(3);
+    assert!(out.shows("1   Chop") && out.shows("Name this chain"));
+    h.click("On");
+    h.click("Name this chain");
+    h.write("Bypassed");
+    let save = *h.settle(2).spots("Save").last().unwrap();
+    h.click_at(save);
+    assert!(h.settle(2).shows("Saved Bypassed"));
+    h.click("Cancel");
+    let choices = h.studio.note_actions();
+    for label in [
+        "Three in eight (saved)",
+        "Three in eight (example)",
+        "Bypassed (saved)",
+    ] {
+        assert!(choices.iter().any(|(s, _)| s == label), "{label}");
+    }
+}
+
+#[test]
+fn bypass_clears_the_preview_and_keeps_each_step_configured() {
+    let mut h = Harness::piano_roll([60, 64, 67]);
+    h.click("Tools");
+    h.click("Chop");
+    let out = h.settle(3);
+    assert!(out.shows("3 → 6 notes"));
+    let original = h.studio.project.clone();
+    h.click("On");
+    h.settle(2);
+    assert!(h.studio.note_preview().is_none());
+    h.click("Apply");
+    assert_eq!(h.studio.project, original);
+    h.click("Off");
+    assert!(h.settle(2).shows("3 → 6 notes"));
+    h.click("Cancel");
+    assert_eq!(h.studio.project, original);
 }

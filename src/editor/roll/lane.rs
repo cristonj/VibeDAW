@@ -154,7 +154,7 @@ impl Lane {
         let preview = s.note_preview();
         let c = preview
             .as_ref()
-            .and_then(|p| p.tracks.get(s.track)?.clips.get(s.clip?))
+            .and_then(|p| p.song.tracks.get(s.track)?.clips.get(s.clip?))
             .unwrap_or_else(|| s.selected().unwrap());
         let snap = s.snap;
         let max = c.length.next_down();
@@ -221,7 +221,10 @@ impl Lane {
                     [q, pos2(q.x, r.bottom())],
                     Stroke::new(
                         2_f32,
-                        if s.notes_selected.contains(&i) {
+                        if preview
+                            .as_ref()
+                            .map_or_else(|| s.notes_selected.contains(&i), |d| d.picked(i))
+                        {
                             FG
                         } else {
                             accent

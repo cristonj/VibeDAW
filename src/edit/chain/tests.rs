@@ -18,6 +18,24 @@ fn song() -> Project {
 }
 
 #[test]
+fn frozen_tracks_and_linked_prints_cannot_be_edited() -> Result<()> {
+    let mut p = song();
+    let mut copy = p.tracks[0].clone();
+    copy.id = ObjectId::new();
+    copy.clips[0].id = ObjectId::new();
+    p.tracks.push(copy);
+    link(&mut p, &[(0, 0), (1, 0)])?;
+    p.tracks[1].frozen = Some(Frozen::single(0));
+    for i in 0..=1 {
+        let e = run(&p, &[(i, 0)], None, &[Tool::Short.into()])
+            .err()
+            .unwrap();
+        assert!(format!("{e:#}").contains("Unfreeze Piano first"));
+    }
+    Ok(())
+}
+
+#[test]
 fn harmonies_follow_each_key_and_preserve_the_rest() -> Result<()> {
     let mut p = song();
     p.keys.push(KeyChange {
@@ -94,6 +112,41 @@ fn order_matters_and_seeded_drafts_match() -> Result<()> {
         fixed.song.tracks[0].clips[0].notes[0],
         p.tracks[0].clips[0].notes[0]
     );
+    Ok(())
+}
+
+#[test]
+fn new_voices_yield_to_existing_attacks_and_do_not_overlap_repeats() -> Result<()> {
+    let p = song();
+    let harmony = Tool::Harmonize {
+        interval: 7,
+        degrees: false,
+        level: 0.5,
+    };
+    let voiced = run(&p, &[(0, 0)], None, &[harmony.into()])?;
+    let first_fifths: Vec<_> = voiced.song.tracks[0].clips[0]
+        .notes
+        .iter()
+        .filter(|n| n.start == 0. && n.pitch == 67)
+        .collect();
+    assert_eq!(first_fifths, [&p.tracks[0].clips[0].notes[2]]);
+    let echo = Tool::Echo {
+        repeats: 8,
+        spacing: 0.5,
+        decay: 0.5,
+    };
+    let repeated = run(&p, &[(0, 0)], None, &[echo.into()])?;
+    let line: Vec<_> = repeated.song.tracks[0].clips[0]
+        .notes
+        .iter()
+        .filter(|n| n.pitch == 60)
+        .collect();
+    assert_eq!(line.len(), 8);
+    assert!(
+        line.windows(2)
+            .all(|ab| ab[0].start + ab[0].duration <= ab[1].start)
+    );
+    assert_eq!(line[4].velocity, 0.6);
     Ok(())
 }
 

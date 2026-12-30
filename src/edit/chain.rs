@@ -197,16 +197,32 @@ impl Tool {
     pub fn apply(&self, p: &mut Project, ids: &[ClipId]) -> Result<String> {
         use Tool::*;
         self.check()?;
-        if self.melodic() {
-            for &(i, _) in ids {
+        let mut links = std::collections::HashSet::new();
+        for &id in ids {
+            let track = track(p, id.0)?;
+            ensure!(track.frozen.is_none(), "Unfreeze {} first", track.name);
+            ensure!(
+                !self.melodic() || track.sound != Sound::Drums,
+                "Choose a melodic clip for {}",
+                self.name()
+            );
+            if let Some(link) = clip(p, id)?.link {
+                links.insert(link);
+            }
+        }
+        if !links.is_empty() {
+            for track in p.tracks.iter().filter(|t| t.frozen.is_some()) {
                 ensure!(
-                    track(p, i)?.sound != Sound::Drums,
-                    "Choose a melodic clip for {}",
-                    self.name()
+                    !track
+                        .clips
+                        .iter()
+                        .any(|c| c.link.is_some_and(|id| links.contains(&id))),
+                    "Unfreeze {} first",
+                    track.name
                 );
             }
         }
-        match *self {
+        let label = match *self {
             Accent {
                 every,
                 offset,
@@ -277,13 +293,44 @@ impl Tool {
             Glue => piano_edit(p, ids, Edit::Glue),
             Reverse => reverse_notes(p, ids),
             Invert => invert(p, ids),
+        }?;
+        // Cue propagates links after the whole batch. Detect conflicting requests
+        // here, before either caller can overwrite one result with another.
+        if !links.is_empty() {
+            let mut intended = std::collections::HashMap::new();
+            for &id in ids {
+                let c = clip(p, id)?;
+                if let Some(link) = c.link
+                    && let Some(notes) = intended.insert(link, &c.notes)
+                {
+                    ensure!(
+                        *notes == c.notes,
+                        "Linked copies need different notes here. Select one copy or unlink them first."
+                    );
+                }
+            }
         }
+        Ok(label)
     }
 
     fn generate(&self, p: &mut Project, ids: &[ClipId]) -> Result<String> {
         let source = p.clone();
         let mut total = 0;
         midi::notes(p, ids, self.name(), |c| {
+            // A second MIDI note-on at the same pitch can be cut short by the
+            // first note-off. Give existing attacks priority over new voices.
+            let mut voices = std::collections::HashSet::new();
+            let mut attacks = std::collections::HashMap::<u8, Vec<f32>>::new();
+            if matches!(self, Self::Harmonize { .. }) {
+                voices.extend(c.notes.iter().map(|n| (n.pitch, n.start.to_bits())));
+            } else if matches!(self, Self::Echo { .. }) {
+                for n in &c.notes {
+                    attacks.entry(n.pitch).or_default().push(n.start);
+                }
+                for times in attacks.values_mut() {
+                    times.sort_by(f32::total_cmp);
+                }
+            }
             let mut out = Vec::new();
             let mut emit = |note: Note| -> Result<()> {
                 total += 1;
@@ -315,22 +362,26 @@ impl Tool {
                         spacing,
                         decay,
                     } => {
-                        emit(n)?;
-                        let mut velocity = n.velocity;
+                        let times = &attacks[&n.pitch];
+                        let next = times.partition_point(|&at| at <= n.start);
+                        let end = times.get(next).copied().unwrap_or(c.length).min(c.length);
+                        let mut current = n;
                         for k in 1..=repeats {
                             let start = n.start + f32::from(k) * spacing;
-                            let duration = n.duration.min(c.length - start);
+                            let duration = n.duration.min(end - start);
                             if duration < MIN_NOTE_BEATS {
                                 break;
                             }
-                            velocity *= decay;
-                            emit(Note {
+                            current.duration = current.duration.min(start - current.start);
+                            emit(current)?;
+                            current = Note {
                                 start,
                                 duration,
-                                velocity,
+                                velocity: current.velocity * decay,
                                 ..n
-                            })?;
+                            };
                         }
+                        emit(current)?;
                     }
                     Self::Harmonize {
                         interval,
@@ -339,11 +390,13 @@ impl Tool {
                     } => {
                         let pitch = midi::shifted(&source, c.start, &n, interval, degrees)?;
                         emit(n)?;
-                        emit(Note {
-                            pitch,
-                            velocity: n.velocity * level,
-                            ..n
-                        })?;
+                        if voices.insert((pitch, n.start.to_bits())) {
+                            emit(Note {
+                                pitch,
+                                velocity: n.velocity * level,
+                                ..n
+                            })?;
+                        }
                     }
                     _ => unreachable!(),
                 }
@@ -354,10 +407,19 @@ impl Tool {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Draft {
     pub song: Project,
     /// Indices of the result when the input was a selection of individual notes.
     pub selected: Option<Vec<usize>>,
+}
+
+impl Draft {
+    pub fn picked(&self, i: usize) -> bool {
+        self.selected
+            .as_ref()
+            .is_some_and(|indices| indices.binary_search(&i).is_ok())
+    }
 }
 
 /// Keep unselected notes completely out of the chain, including after splits,
@@ -410,17 +472,7 @@ pub(crate) fn run(
         }
     });
     // Include the cost of linked copies in the preview and the note limit.
-    let intended: Vec<_> = ids
-        .iter()
-        .map(|&(i, j)| song.tracks[i].clips[j].notes.clone())
-        .collect();
     sync_links(source, &mut song);
-    for (&(i, j), expected) in ids.iter().zip(intended) {
-        ensure!(
-            song.tracks[i].clips[j].notes == expected,
-            "Linked copies need different notes here. Select one copy or unlink them first."
-        );
-    }
     song.validate()?;
     Ok(Draft { song, selected })
 }

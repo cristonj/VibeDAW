@@ -136,6 +136,33 @@ fn every_operation_is_documented_and_no_other() {
 }
 
 #[test]
+fn linked_harmonies_must_agree_across_keys() -> Result<()> {
+    let mut p = song();
+    p.key = "C major".into();
+    p.keys.push(KeyChange {
+        beat: 4.,
+        key: "C minor".into(),
+    });
+    edit::link(&mut p, &[(0, 0), (0, 1)])?;
+    let before = p.clone();
+    let edit = json!([{"op":"harmonize","clips":[[0,0],[0,1]],"degrees":2}]);
+    let e = run(&p, edit.clone()).unwrap_err();
+    assert!(format!("{e:#}").contains("Linked copies"), "{e:#}");
+    let split = json!([
+        {"op":"harmonize","clips":[[0,0]],"degrees":2},
+        {"op":"harmonize","clips":[[0,1]],"degrees":2}
+    ]);
+    let e = run(&p, split).unwrap_err();
+    assert!(format!("{e:#}").contains("Linked copies"), "{e:#}");
+    assert_eq!(p, before);
+    p.keys.clear();
+    let q = run(&p, edit)?;
+    assert_eq!(q.tracks[0].clips[0].notes, q.tracks[0].clips[1].notes);
+    assert_eq!(q.tracks[0].clips[0].notes[1].pitch, 64);
+    Ok(())
+}
+
+#[test]
 fn note_tools_feed_the_next_edit() -> Result<()> {
     let p = song();
     let q = run(

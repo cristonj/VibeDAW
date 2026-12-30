@@ -667,7 +667,11 @@ impl Proposal {
         for (index, value) in edits.into_iter().enumerate() {
             apply(value).map_err(|e| anyhow::anyhow!("edit[{index}]: {e:#}"))?;
         }
-        crate::edit::sync_links(source, &mut p);
+        // Individual operations may have addressed different copies of one phrase.
+        ensure!(
+            crate::edit::sync_links(source, &mut p),
+            "Linked copies need different notes here. Select one copy or unlink them first."
+        );
         // A loop around the whole song stays around it as the song grows. An empty song's is four bars.
         let bounds = |p: &Project| (p.loop_start, p.loop_end);
         let around = match source.tracks.is_empty() {

@@ -15,7 +15,7 @@ pub(crate) struct Panel {
     recipe: Recipe,
     at: usize,
     after: bool,
-    draft: Result<chain::Draft, String>,
+    draft: Result<Arc<chain::Draft>, String>,
     message: String,
     deleting: bool,
 }
@@ -48,30 +48,31 @@ impl Studio {
         self.note_chain = Some(panel);
     }
 
-    pub(crate) fn note_preview(&self) -> Option<Project> {
+    pub(crate) fn note_preview(&self) -> Option<Arc<chain::Draft>> {
         let p = self.note_chain.as_ref()?;
         if !p.after || self.active_tab_id() != p.tab || self.project != p.source {
             return None;
         }
-        Some(p.draft.as_ref().ok()?.song.clone())
+        p.draft.as_ref().ok().cloned()
     }
 
     pub(crate) fn note_chain_window(&mut self, ctx: &Context) {
+        if let Some(message) = self.note_presets.poll() {
+            self.status = message;
+        }
+        if self.note_presets.saving() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
         if self.capture_target("note-chain") {
             self.open_note_chain(self.starters().remove(0));
         }
         let Some(mut panel) = self.note_chain.take() else {
             return;
         };
-        let current = panel.tab == self.active_tab_id()
-            && panel.source == self.project
-            && self.note_targets() == panel.clips
-            && panel.clips.iter().all(|&(i, j)| {
-                panel.source.tracks[i].clips[j].id.0 == self.project.tracks[i].clips[j].id.0
-            });
-        if !current {
-            panel.stop(self);
-            self.status = "The song changed. Reopen the note chain to preview it again.".into();
+        if !panel.follow(self) {
+            panel.dismiss(self);
+            self.status =
+                "The notes changed. Choose Note chains → Resume draft to try again.".into();
             return;
         }
         let mut close = false;
@@ -95,11 +96,14 @@ impl Studio {
                 apply = panel.contents(ui, self);
             });
         if close || modal.should_close() {
-            panel.stop(self);
+            panel.dismiss(self);
         } else if apply {
             panel.stop(self);
             let Ok(result) = panel.draft else { return };
-            self.commit_notes(result);
+            self.commit_notes(Arc::unwrap_or_clone(result));
+            if self.note_presets.draft.as_ref() == Some(&panel.recipe) {
+                self.note_presets.draft = None;
+            }
             if let Err(e) = self.note_presets.remember(&panel.recipe.steps) {
                 self.status = format!("Applied notes. Could not save settings. {e}");
             }
@@ -110,6 +114,47 @@ impl Studio {
 }
 
 impl Panel {
+    // A Cue edit can arrive while the musician is adjusting a step. Only the
+    // original notes are safe to address by index. Rebuild everything else.
+    fn follow(&mut self, s: &mut Studio) -> bool {
+        if self.tab != s.active_tab_id() {
+            return false;
+        }
+        let current = s.note_targets();
+        if current.len() != self.clips.len() {
+            return false;
+        }
+        let same = |&(i, j): &ClipId, &(a, b): &ClipId| {
+            let old = &self.source.tracks[i].clips[j];
+            let new = &s.project.tracks[a].clips[b];
+            old.id.0 == new.id.0 && old.notes == new.notes
+        };
+        if !self
+            .clips
+            .iter()
+            .zip(&current)
+            .all(|(old, new)| same(old, new))
+        {
+            return false;
+        }
+        if self.source != s.project || self.clips != current {
+            self.clips = current;
+            self.source = s.project.clone();
+            self.refresh();
+            if s.section.as_ref().is_some_and(|section| section.trial) {
+                self.listen(s);
+            }
+        }
+        true
+    }
+
+    fn dismiss(self, s: &mut Studio) {
+        self.stop(s);
+        if !self.recipe.steps.is_empty() {
+            s.note_presets.draft = Some(self.recipe);
+        }
+    }
+
     fn refresh(&mut self) {
         self.draft = chain::run(
             &self.source,
@@ -117,6 +162,7 @@ impl Panel {
             self.selection.as_deref(),
             &self.recipe.steps,
         )
+        .map(Arc::new)
         .map_err(|e| format!("{e:#}"));
     }
 
@@ -146,27 +192,30 @@ impl Panel {
         ui.separator();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 14.;
-            ui.allocate_ui_with_layout(vec2(LIST,HEIGHT), Layout::top_down(Align::Min), |ui| {
+            let layout = Layout::top_down(Align::Min);
+            ui.allocate_ui_with_layout(vec2(LIST, HEIGHT), layout, |ui| {
                 ui.set_width(LIST);
-                self.list(ui,s);
+                self.list(ui, s);
             });
-            ui.allocate_ui_with_layout(vec2(WIDTH-LIST-14.,HEIGHT), Layout::top_down(Align::Min), |ui| {
-                ui.set_width(WIDTH-LIST-14.);
-                if let Some(step) = self.recipe.steps.get_mut(self.at) {
-                    ui.horizontal(|ui| {
-                        ui.label(title(step.tool.name(),15.));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let name = if step.enabled { "On" } else { "Off" };
-                            ui.add(switch(&mut step.enabled, name, MINT)).on_hover_text("Bypass this step");
-                        });
+            let width = WIDTH - LIST - 14.;
+            ui.allocate_ui_with_layout(vec2(width, HEIGHT), layout, |ui| {
+                ui.set_width(width);
+                let Some(step) = self.recipe.steps.get_mut(self.at) else {
+                    ui.label(title("Build a chain", 15.));
+                    label(ui, "Add a step or open a preset. Each step uses the notes from the one before it.");
+                    return;
+                };
+                ui.horizontal(|ui| {
+                    ui.label(title(step.tool.name(), 15.));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let name = if step.enabled { "On" } else { "Off" };
+                        ui.add(switch(&mut step.enabled, name, MINT))
+                            .on_hover_text("Bypass this step");
                     });
-                    ui.push_id((self.at,step.tool.name()), |ui| {
-                        settings(ui, &mut step.tool, &s.project);
-                    });
-                } else {
-                    ui.label(title("Build a chain",15.));
-                    label(ui, "Add a step or open a preset. Each step works on the notes from the one before it.");
-                }
+                });
+                ui.push_id((self.at, step.tool.name()), |ui| {
+                    settings(ui, &mut step.tool, &s.project);
+                });
             });
         });
         let changed = previous != self.recipe.steps;
@@ -219,13 +268,15 @@ impl Panel {
         });
         let result = self.draft.as_ref().ok().map(|d| &d.song.tracks[i].clips[j]);
         picture(ui, clip, result, self.after);
-        let message = if self.recipe.steps.is_empty() {
-            "Add a step to start."
-        } else if let Err(e) = &self.draft {
+        let message = if let Some(e) = &s.note_presets.error {
             e
+        } else if s.note_presets.saving() {
+            "Saving note chains…"
         } else if !self.message.is_empty() {
             &self.message
-        } else if let Some(e) = &s.note_presets.error {
+        } else if self.recipe.steps.is_empty() {
+            "Add a step to start."
+        } else if let Err(e) = &self.draft {
             e
         } else if before == 0 {
             "Choose a clip with notes."
@@ -295,29 +346,12 @@ impl Panel {
         ui.horizontal(|ui| {
             ui.ink_menu_button("Presets", |ui| {
                 ui.set_width(220.);
-                ScrollArea::vertical().max_height(260.).show(ui, |ui| {
-                    ui.vertical_centered_justified(|ui| {
-                        let mut all = s.chains();
-                        if !s.note_presets.last().is_empty() {
-                            let mut last = s.last_chain();
-                            last.name = "Last note chain".into();
-                            all.insert(0, last);
-                        }
-                        for recipe in all {
-                            if ui
-                                .add(InkButton::new(recipe.name.clone()).truncate())
-                                .on_hover_text(&recipe.name)
-                                .clicked()
-                            {
-                                self.recipe = recipe;
-                                self.at = 0;
-                                self.message.clear();
-                                self.deleting = false;
-                                ui.close();
-                            }
-                        }
-                    });
-                });
+                if let Some(recipe) = s.choose_chain(ui) {
+                    self.recipe = recipe;
+                    self.at = 0;
+                    self.message.clear();
+                    self.deleting = false;
+                }
             });
             let input = TextEdit::singleline(&mut self.recipe.name)
                 .hint_text("Name this chain")

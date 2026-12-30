@@ -19,7 +19,7 @@ pub(super) fn ghost_notes(ctx: &Context) -> bool {
     ctx.data(|d| d.get_temp(Id::new(GHOST_NOTES_ID)).unwrap_or(false))
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Recipe {
     pub name: String,
     steps: Vec<Step>,
@@ -86,7 +86,7 @@ impl Studio {
     fn note_targets(&self) -> Vec<ClipId> {
         let Some(j) = self.clip else { return vec![] };
         let mut ids = vec![(self.track, j)];
-        if self.clips_selected.len() > 1 {
+        if self.clips_selected.len() > 1 && self.clips_selected.contains(&(self.track, j)) {
             ids.extend(
                 self.clips_selected
                     .iter()
@@ -184,18 +184,56 @@ impl Studio {
             .collect()
     }
 
-    fn chains(&self) -> Vec<Recipe> {
-        let mut all: Vec<_> = self
-            .note_presets
-            .chains()
-            .iter()
-            .map(|(name, steps)| Recipe {
+    /// Menus and the palette use the same labels. A menu shortcut is never
+    /// copied into the editable name field of a new preset.
+    fn chain_choices(&self) -> Vec<(&'static str, String, Recipe)> {
+        let mut choices = Vec::new();
+        if let Some(draft) = &self.note_presets.draft {
+            choices.push(("", "Resume draft".into(), draft.clone()));
+        }
+        if !self.note_presets.last().is_empty() {
+            let last = Recipe {
+                name: String::new(),
+                steps: self.note_presets.last().to_vec(),
+            };
+            choices.push(("", "Last note chain".into(), last));
+        }
+        for (name, steps) in self.note_presets.chains() {
+            let recipe = Recipe {
                 name: name.clone(),
                 steps: steps.clone(),
-            })
-            .collect();
-        all.extend(self.starters());
-        all
+            };
+            choices.push(("Saved", name.clone(), recipe));
+        }
+        for mut recipe in self.starters() {
+            let name = std::mem::take(&mut recipe.name);
+            choices.push(("Examples", name, recipe));
+        }
+        choices
+    }
+
+    fn choose_chain(&self, ui: &mut Ui) -> Option<Recipe> {
+        let mut chosen = None;
+        ScrollArea::vertical().max_height(258.).show(ui, |ui| {
+            ui.vertical_centered_justified(|ui| {
+                let mut previous = "";
+                for (section, name, recipe) in self.chain_choices() {
+                    if previous != section {
+                        label(ui, section);
+                        previous = section;
+                    }
+                    if ui
+                        .add(InkButton::new(name.clone()).truncate())
+                        .on_hover_text(name)
+                        .clicked()
+                    {
+                        chosen = Some(recipe);
+                        ui.close();
+                    }
+                }
+            });
+        });
+        chosen
     }
 
     /// Entries that open on the actual current clip, ahead of the guide's "Show" entries.
@@ -204,26 +242,25 @@ impl Studio {
             return vec![];
         }
         let mut entries: Vec<_> = self
-            .chains()
+            .chain_choices()
             .into_iter()
-            .map(|r| (r.name.clone(), r))
+            .map(|(kind, name, r)| {
+                let name = match kind {
+                    "Examples" if self.note_presets.chains().contains_key(&name) => {
+                        format!("{name} (example)")
+                    }
+                    "Saved" => format!("{name} (saved)"),
+                    _ => name,
+                };
+                (name, r)
+            })
             .collect();
-        if !self.note_presets.last().is_empty() {
-            entries.push(("Last note chain".into(), self.last_chain()));
-        }
         entries.extend(
             self.tools()
                 .into_iter()
                 .map(|tool| (tool.name().into(), Recipe::single(tool))),
         );
         entries
-    }
-
-    fn last_chain(&self) -> Recipe {
-        Recipe {
-            name: String::new(),
-            steps: self.note_presets.last().to_vec(),
-        }
     }
 
     pub(super) fn quick_tool(&mut self, tool: Tool) {
@@ -302,23 +339,9 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
             },
             out,
         );
-        if !studio.note_presets.last().is_empty() {
-            start(ui, "Last note chain", studio.last_chain(), out);
+        if let Some(recipe) = studio.choose_chain(ui) {
+            *out = Some(Command::Chain(recipe));
         }
-        ScrollArea::vertical().max_height(235.).show(ui, |ui| {
-            ui.vertical_centered_justified(|ui| {
-                for (i, r) in studio.chains().into_iter().enumerate() {
-                    if i == 0 && !studio.note_presets.chains().is_empty() {
-                        label(ui, "Saved");
-                    }
-                    if i == studio.note_presets.chains().len() {
-                        label(ui, "Examples");
-                    }
-                    let name = r.name.clone();
-                    start(ui, &name, r, out);
-                }
-            });
-        });
     });
     let tools = studio.tools();
     for t in &tools {

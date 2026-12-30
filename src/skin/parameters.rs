@@ -21,6 +21,28 @@ pub(crate) fn slide(
     by: f32,
     unit: &str,
 ) {
+    slider(ui, name, x, range, usual, Some((by, unit)));
+}
+
+pub(crate) fn whole(
+    ui: &mut Ui,
+    name: &str,
+    x: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    usual: f32,
+) {
+    slider(ui, name, x, range, usual, None);
+}
+
+fn slider(
+    ui: &mut Ui,
+    name: &str,
+    x: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    usual: f32,
+    display: Option<(f32, &str)>,
+) {
+    let (by, unit) = display.unwrap_or((1., ""));
     row(ui, name, |ui| {
         let (low, high) = (*range.start(), *range.end());
         let part = |v: f32| (v - low) / (high - low).max(f32::EPSILON);
@@ -30,9 +52,19 @@ pub(crate) fn slide(
         value_menu(&hit, x, range.clone(), usual);
         let old = part(*x);
         let new = travel(&hit, old, lane.left(), lane.width(), false, part(usual));
-        if new != old {
+        if new != old
+            && display.is_none()
+            && hit.has_focus()
+            && ui.input(|i| i.key_pressed(Key::ArrowLeft) || i.key_pressed(Key::ArrowRight))
+        {
+            *x = (*x + (new - old).signum()).clamp(low, high);
+        } else if new != old {
             // Settings sit on whole steps of what is shown.
-            let step = if (high - low) * by > 10. { 1. } else { 0.01 };
+            let step = if display.is_none() || (high - low) * by > 10. {
+                1.
+            } else {
+                0.01
+            };
             let value = (low + (high - low) * new) * by;
             *x = ((value / step).round() * step / by).clamp(low, high);
         }
@@ -43,7 +75,15 @@ pub(crate) fn slide(
         let mut value = *x * by;
         let key = DragValue::new(&mut value).range(low * by..=high * by);
         if ui
-            .add(number_key(key.max_decimals(2).suffix(unit)))
+            .add(number_key(
+                key.speed(if display.is_none() {
+                    0.2
+                } else {
+                    ((high - low) * by / 150.).clamp(0.01, 1.)
+                })
+                .max_decimals(if display.is_none() { 0 } else { 2 })
+                .suffix(unit),
+            ))
             .changed()
         {
             *x = value / by;

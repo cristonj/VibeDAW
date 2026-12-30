@@ -35,7 +35,7 @@ places! {
     FileMenu "file_menu" "File menu" "the File menu" "open save import";
     ExportMenu "export_menu" "Export menu" "the Export menu" "midi stems wav";
     ClipMenu "clip_menu" "Clip menu" "the Clip menu" "clip name start length";
-    ToolsMenu "tools_menu" "Tools menu" "the Tools menu" "quantize humanize strum arpeggio transpose";
+    ToolsMenu "tools_menu" "Tools menu" "the Tools menu" "quantize humanize strum arpeggio transpose rhythm accent echo harmonize chain";
     Speakers "speakers" "Speakers and metering" "the volume menu" "master volume loudness mono stereo monitor";
     SongKey "song_key" "Song key" "the song's key" "scale minor major";
     TimeSignature "time_signature" "Time signature" "the time signature" "meter 4/4 3/4";

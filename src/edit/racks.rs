@@ -233,6 +233,7 @@ pub fn set_pattern_step(
     );
     let ours = part_at(p, &all[r], start, i)?;
     let t = &p.tracks[i];
+    ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
     if ours.is_none() {
         if velocity.is_none() {
             return Ok(None);

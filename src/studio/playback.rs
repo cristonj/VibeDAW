@@ -41,6 +41,10 @@ impl Section {
         let mut song = source.clone();
         for t in &mut song.tracks {
             t.clips.retain(|c| self.ids.contains(&c.id.0));
+            // A frozen print plays independently of the clip list.
+            if t.clips.is_empty() && t.frozen.is_some() {
+                t.disabled = true;
+            }
         }
         song.repeat = self.looping;
         song.loop_start = start;
@@ -384,6 +388,7 @@ fn a_comparison_switches_sides_in_place_and_leaves_the_song_alone() {
 fn selection_tracks_edits_without_changing_song_loop() {
     let mut p = Project::demo();
     let id = p.tracks[0].clips[0].id.0;
+    p.tracks[1].frozen = Some(Frozen::single(0));
     let section = Section {
         ids: [id].into(),
         looping: true,
@@ -398,6 +403,8 @@ fn selection_tracks_edits_without_changing_song_loop() {
         c.start = beat;
         c.length = 2.;
         let preview = section.song(&p).unwrap();
+        assert!(preview.tracks[1].disabled);
+        assert!(!p.tracks[1].disabled);
         assert_eq!(
             (preview.loop_start, preview.loop_end, preview.repeat),
             (beat, beat + 2., true)

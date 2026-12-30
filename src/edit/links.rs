@@ -14,7 +14,10 @@ pub(super) fn content(dst: &mut Clip, src: &Clip) {
 /// Linked clips are always equally long. A clip that no longer can be keeps what
 /// it plays and stands on its own: a part of a rack pattern that was resized by
 /// itself, or a copy without room for the new length.
-pub fn sync_links(before: &Project, after: &mut Project) {
+/// Returns false if two edits asked for different notes in one linked group.
+/// A caller working on a draft can reject it instead of keeping the first edit.
+pub fn sync_links(before: &Project, after: &mut Project) -> bool {
+    let mut agreed = true;
     let old: std::collections::HashMap<_, _> = before
         .tracks
         .iter()
@@ -39,7 +42,8 @@ pub fn sync_links(before: &Project, after: &mut Project) {
                 let mut test = c.clone();
                 content(&mut test, prev);
                 if test != *c {
-                    changed.entry(g).or_insert_with(|| c.clone());
+                    let first = changed.entry(g).or_insert_with(|| c.clone());
+                    agreed &= first.notes == c.notes;
                 }
             }
         }
@@ -62,6 +66,7 @@ pub fn sync_links(before: &Project, after: &mut Project) {
         }
     }
     patterns::keep(before, after);
+    agreed
 }
 /// Share the first clip's content across the selection.
 pub fn link(p: &mut Project, ids: &[ClipId]) -> Result<String> {
