@@ -68,7 +68,8 @@ impl Saved {
 /// Hold the inter-process lock across the stale-file check and atomic replace.
 struct Writer {
     send: Option<mpsc::Sender<Arc<Saved>>>,
-    reply: mpsc::Receiver<Result<()>>,
+    reply: mpsc::Receiver<Result<Arc<Saved>>>,
+    confirmed: Arc<Saved>,
     join: Option<thread::JoinHandle<()>>,
     pending: usize,
 }
@@ -77,18 +78,22 @@ impl Writer {
     fn start(path: PathBuf, mut previous: Arc<Saved>) -> Self {
         let (tx, rx) = mpsc::channel::<Arc<Saved>>();
         let (answer, reply) = mpsc::channel();
+        let confirmed = previous.clone();
         let join = thread::spawn(move || {
             while let Ok(next) = rx.recv() {
-                let result = Self::write(&path, &previous, &next);
-                if result.is_ok() {
-                    previous = next;
+                if let Err(e) = Self::write(&path, &previous, &next) {
+                    // All later snapshots were derived from this failed change.
+                    let _ = answer.send(Err(e));
+                    break;
                 }
-                let _ = answer.send(result);
+                previous = next;
+                let _ = answer.send(Ok(previous.clone()));
             }
         });
         Self {
             send: Some(tx),
             reply,
+            confirmed,
             join: Some(join),
             pending: 0,
         }
@@ -152,7 +157,7 @@ impl Library {
         Ok(data)
     }
 
-    fn open(path: PathBuf) -> Self {
+    pub(crate) fn open(path: PathBuf) -> Self {
         match Self::read(&path) {
             Ok(saved) => {
                 let saved = Arc::new(saved);
@@ -185,10 +190,15 @@ impl Library {
                 }
             };
             writer.pending -= 1;
-            if let Err(e) = result {
-                let reason = format!("Could not save note chains. {e}");
-                self.error = Some(reason.clone());
-                return Some(reason);
+            match result {
+                Ok(saved) => writer.confirmed = saved,
+                Err(e) => {
+                    self.saved = writer.confirmed.clone();
+                    writer.pending = 0;
+                    let reason = format!("Could not save note chains. {e}");
+                    self.error = Some(reason.clone());
+                    return Some(reason);
+                }
             }
         }
         None
@@ -331,6 +341,26 @@ fn rack_and_roll_share_the_cycle_but_keep_the_gate_and_last_chain() -> Result<()
 }
 
 #[test]
+fn a_busy_library_discards_the_entire_unconfirmed_queue() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("chains.json");
+    let mut bank = Library::open(path.clone());
+    let lock = std::fs::File::create(path.with_extension("lock"))?;
+    lock.try_lock()?;
+    let chain = [rhythm().into()];
+    bank.save("First", &chain)?;
+    // The worker may already have stopped by the time the next change arrives.
+    let _ = bank.save("Second", &chain);
+    assert!(bank.flush().is_err());
+    assert!(!bank.saving());
+    assert!(bank.chains().is_empty() && bank.cycles().next().is_none());
+    drop(lock);
+    drop(bank);
+    assert!(!path.exists());
+    Ok(())
+}
+
+#[test]
 fn presets_reopen_with_their_own_groove_and_independent_values() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("chains.json");
@@ -363,6 +393,8 @@ fn presets_reopen_with_their_own_groove_and_independent_values() -> Result<()> {
     assert!(Library::open(path.clone()).chains().is_empty());
     bank.save("stale", &chain)?;
     assert!(bank.flush().is_err());
+    assert!(!bank.chains().contains_key("stale"));
+    assert_eq!(bank.chains()["Live keys"], chain);
     assert!(Library::open(path.clone()).chains().is_empty());
     for invalid in [
         b"broken".as_slice(),

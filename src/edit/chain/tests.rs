@@ -151,6 +151,29 @@ fn new_voices_yield_to_existing_attacks_and_do_not_overlap_repeats() -> Result<(
 }
 
 #[test]
+fn selected_notes_respect_unselected_voices_and_boundaries() -> Result<()> {
+    let p = song();
+    let apply = |tool: Tool| run(&p, &[(0, 0)], Some(&[0]), &[tool.into()]);
+    let harmony = apply(Tool::Harmonize {
+        interval: 7,
+        degrees: false,
+        level: 0.5,
+    })?;
+    assert_eq!(harmony.song, p);
+    assert_eq!(harmony.selected, Some(vec![0]));
+    let echo = apply(Tool::Echo {
+        repeats: 8,
+        spacing: 0.5,
+        decay: 0.5,
+    })?;
+    let notes = &echo.song.tracks[0].clips[0].notes;
+    assert_eq!(echo.selected, Some(vec![0, 1, 2, 3]));
+    assert!(notes[..4].iter().all(|n| n.start + n.duration <= 2.));
+    assert_eq!(&notes[4..], &p.tracks[0].clips[0].notes[1..]);
+    Ok(())
+}
+
+#[test]
 fn echo_stops_at_the_edge_and_a_late_error_keeps_the_source() -> Result<()> {
     let p = song();
     let before = p.clone();

@@ -13,6 +13,7 @@ pub(crate) struct Panel {
     clips: Vec<ClipId>,
     selection: Option<Vec<usize>>,
     recipe: Recipe,
+    loaded: Recipe,
     at: usize,
     after: bool,
     draft: Result<Arc<chain::Draft>, String>,
@@ -37,6 +38,7 @@ impl Studio {
             source: self.project.clone(),
             clips,
             selection,
+            loaded: recipe.clone(),
             recipe,
             at: 0,
             after: true,
@@ -58,6 +60,10 @@ impl Studio {
 
     pub(crate) fn note_chain_window(&mut self, ctx: &Context) {
         if let Some(message) = self.note_presets.poll() {
+            if let Some(panel) = &mut self.note_chain {
+                panel.message.clear();
+                panel.deleting = false;
+            }
             self.status = message;
         }
         if self.note_presets.saving() {
@@ -70,7 +76,7 @@ impl Studio {
             return;
         };
         if !panel.follow(self) {
-            panel.dismiss(self);
+            panel.dismiss(self, true);
             self.status =
                 "The notes changed. Choose Note chains → Resume draft to try again.".into();
             return;
@@ -96,12 +102,17 @@ impl Studio {
                 apply = panel.contents(ui, self);
             });
         if close || modal.should_close() {
-            panel.dismiss(self);
+            panel.dismiss(self, false);
         } else if apply {
             panel.stop(self);
             let Ok(result) = panel.draft else { return };
             self.commit_notes(Arc::unwrap_or_clone(result));
-            if self.note_presets.draft.as_ref() == Some(&panel.recipe) {
+            if self
+                .note_presets
+                .draft
+                .as_ref()
+                .is_some_and(|d| d == &panel.loaded || d == &panel.recipe)
+            {
                 self.note_presets.draft = None;
             }
             if let Err(e) = self.note_presets.remember(&panel.recipe.steps) {
@@ -148,9 +159,11 @@ impl Panel {
         true
     }
 
-    fn dismiss(self, s: &mut Studio) {
+    fn dismiss(self, s: &mut Studio, conflict: bool) {
         self.stop(s);
-        if !self.recipe.steps.is_empty() {
+        if !self.recipe.steps.is_empty()
+            && (conflict || self.loaded != self.recipe || s.note_presets.draft.is_none())
+        {
             s.note_presets.draft = Some(self.recipe);
         }
     }
@@ -268,9 +281,11 @@ impl Panel {
         });
         let result = self.draft.as_ref().ok().map(|d| &d.song.tracks[i].clips[j]);
         picture(ui, clip, result, self.after);
-        let message = if let Some(e) = &s.note_presets.error {
-            e
-        } else if s.note_presets.saving() {
+        if let Some(e) = &s.note_presets.error {
+            ui.add(Label::new(RichText::new(e).size(12.).color(AMBER)).truncate())
+                .on_hover_text(e);
+        }
+        let message = if s.note_presets.saving() {
             "Saving note chains…"
         } else if !self.message.is_empty() {
             &self.message
@@ -347,6 +362,10 @@ impl Panel {
             ui.ink_menu_button("Presets", |ui| {
                 ui.set_width(220.);
                 if let Some(recipe) = s.choose_chain(ui) {
+                    if self.recipe != self.loaded && !self.recipe.steps.is_empty() {
+                        s.note_presets.draft = Some(self.recipe.clone());
+                    }
+                    self.loaded = recipe.clone();
                     self.recipe = recipe;
                     self.at = 0;
                     self.message.clear();
@@ -391,7 +410,10 @@ impl Panel {
                         Err(e) => e.to_string(),
                     };
                 }
-                if exists && tool(ui, Icon::Trash, "Delete saved chain").clicked() {
+                if exists
+                    && s.note_presets.error.is_none()
+                    && tool(ui, Icon::Trash, "Delete saved chain").clicked()
+                {
                     self.deleting = true;
                 }
             }

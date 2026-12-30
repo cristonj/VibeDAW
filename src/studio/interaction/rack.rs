@@ -51,6 +51,41 @@ impl Rack {
 }
 
 #[test]
+fn choose_a_saved_rhythm_and_fill_without_reopening_the_row() {
+    let mut r = Rack::new();
+    let h = &mut r.h;
+    let mut c = Clip::new("Pulse", 0., 4.);
+    c.add(36, 0., 2., 0.75);
+    h.studio.project.tracks[0].clips.push(c);
+    h.studio.select(0, Some(0));
+    h.studio.dock = Dock::Editor;
+    h.settle(3);
+    h.click("Tools");
+    h.click("Rhythm");
+    h.settle(3);
+    h.click("Name this chain");
+    h.write("Kit cycle");
+    let save = *h.settle(2).spots("Save").last().unwrap();
+    h.click_at(save);
+    assert!(h.settle(2).shows("Saved Kit cycle"));
+    h.click("Cancel");
+    h.studio.dock = Dock::Rack;
+    h.settle(3);
+    let header = h.studio.rack_grid().min + vec2(-96., 14.);
+    h.right_click(header);
+    let fill = h.settle(2).ink("Rhythm fill").center();
+    h.linger(fill);
+    let cycles = h.settle(2).ink("From note chain").center();
+    h.linger(cycles);
+    h.settle(2);
+    h.click("Kit cycle · step 1");
+    assert!(h.settle(3).shows("Fill row"));
+    h.click("Fill row");
+    h.settle(2);
+    assert_eq!(r.hits(0), [(0., 3)]);
+}
+
+#[test]
 fn a_pattern_is_drawn_once_and_repeated_across_the_rack() {
     let mut r = Rack::new();
     r.choose("Bars of the song", "New pattern");

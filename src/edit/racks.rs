@@ -233,7 +233,6 @@ pub fn set_pattern_step(
     );
     let ours = part_at(p, &all[r], start, i)?;
     let t = &p.tracks[i];
-    ensure!(t.frozen.is_none(), "Unfreeze {} first", t.name);
     if ours.is_none() {
         if velocity.is_none() {
             return Ok(None);
@@ -716,6 +715,30 @@ mod tests {
         );
         // The kit is in the way at bar 3, so the copy goes after it.
         assert_eq!(place_rack_pattern(&mut p, id, 8.)?, 12.);
+        Ok(())
+    }
+
+    #[test]
+    fn a_pattern_fill_cannot_write_through_a_frozen_copy() -> Result<()> {
+        let mut p = song();
+        let (id, _) = new_rack_pattern(&mut p, 0., 1)?;
+        set_pattern_step(&mut p, id, 0., (0, 36), 0., 0.25, Some(0.8))?;
+        p.tracks[1].clips.push(Clip::new("Copy", 0., 4.));
+        link(&mut p, &[(0, 0), (1, 0)])?;
+        p.tracks[1].frozen = Some(Frozen::single(0));
+        let before = p.clone();
+        let e = fill_pattern_row(
+            &mut p,
+            id,
+            0.,
+            (0, 42),
+            0.25,
+            Some(chain::Rhythm::every(2)),
+            0.7,
+        )
+        .unwrap_err();
+        assert!(e.to_string().contains("Unfreeze Bass"), "{e:#}");
+        assert_eq!(p, before);
         Ok(())
     }
 

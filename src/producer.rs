@@ -350,7 +350,9 @@ impl Proposal {
         let mut written_lanes = HashSet::new();
         let mut points_left = AUTOMATION_BUDGET;
         let mut ids = Ids::new(&p);
+        let mut links = crate::edit::LinkOrigins::default();
         let mut apply = |value: serde_json::Value| -> Result<()> {
+            links.observe(&p);
             let mut edit = match Step::read(&value)? {
                 Step::Basic(edit) => edit,
                 Step::More(op) => {
@@ -669,7 +671,7 @@ impl Proposal {
         }
         // Individual operations may have addressed different copies of one phrase.
         ensure!(
-            crate::edit::sync_links(source, &mut p),
+            links.sync(source, &mut p),
             "Linked copies need different notes here. Select one copy or unlink them first."
         );
         // A loop around the whole song stays around it as the song grows. An empty song's is four bars.

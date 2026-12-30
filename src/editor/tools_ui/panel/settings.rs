@@ -26,9 +26,9 @@ fn time(ui: &mut Ui, name: &str, v: &mut f32) {
     });
 }
 
-fn interval(ui: &mut Ui, n: &mut i16, degrees: &mut bool, max: i16) {
+fn transpose(ui: &mut Ui, n: &mut i16, degrees: &mut bool) {
     row(ui, "Interval", |ui| {
-        ui.add(number_key(DragValue::new(n).range(-max..=max).speed(0.1)));
+        ui.add(number_key(DragValue::new(n).range(-48..=48).speed(0.1)));
         segments(ui, degrees, &[(false, "Semitones"), (true, "Degrees")]);
     });
 }
@@ -98,12 +98,23 @@ pub(super) fn settings(ui: &mut Ui, t: &mut Tool, song: &Project) {
             degrees,
             level,
         } => {
-            let old = *n;
-            interval(ui, n, degrees, 24);
-            // Moving through unison should keep audition running.
-            if *n == 0 {
-                *n = -old.signum();
-            }
+            // Use contiguous drag positions for -24..-1 and +1..+24. Zero
+            // would stop audition, and flipping its sign on every frame jitters.
+            row(ui, "Interval", |ui| {
+                let mut pos = *n - i16::from(*n > 0);
+                let signed = |p: i16| p + i16::from(p >= 0);
+                let key = DragValue::new(&mut pos)
+                    .range(-24..=23)
+                    .speed(0.1)
+                    .custom_formatter(move |v, _| signed(v.round() as i16).to_string())
+                    .custom_parser(|s| {
+                        let n = s.trim().parse::<i16>().ok()?;
+                        (n != 0).then(|| f64::from(n - i16::from(n > 0)))
+                    });
+                ui.add(number_key(key));
+                *n = signed(pos);
+                segments(ui, degrees, &[(false, "Semitones"), (true, "Degrees")]);
+            });
             slide(ui, "New voice", level, 0.01..=1., 0.7, 100., "%");
             label(
                 ui,
@@ -150,7 +161,7 @@ pub(super) fn settings(ui: &mut Ui, t: &mut Tool, song: &Project) {
         }
         Tool::Length(v) => slide(ui, "Scale", v, 0.01..=4., 1., 100., "%"),
         Tool::Fixed(v) => time(ui, "Length", v),
-        Tool::Transpose(n, degrees) => interval(ui, n, degrees, 48),
+        Tool::Transpose(n, degrees) => transpose(ui, n, degrees),
         Tool::Humanize {
             beats,
             velocity,

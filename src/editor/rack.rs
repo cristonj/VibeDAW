@@ -468,7 +468,6 @@ impl Studio {
                                         .clicked()
                                     {
                                         rhythm = r;
-                                        ui.close();
                                     }
                                 }
                             });

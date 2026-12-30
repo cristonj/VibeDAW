@@ -53,6 +53,21 @@ fn selected_chain_previews_applies_once_and_undo_restores_linked_notes() {
 }
 
 #[test]
+fn a_lower_harmony_can_be_typed_across_unison() {
+    let mut h = Harness::piano_roll([60, 64, 67]);
+    h.click("Tools");
+    h.click("Harmonize");
+    let interval = *h.settle(3).spots("7").last().unwrap();
+    h.click_at(interval);
+    h.settle(2);
+    h.write("-1");
+    h.key(Key::Enter);
+    assert!(h.settle(2).shows("-1"));
+    h.click("Apply");
+    assert_eq!(h.pitches(), [60, 59, 64, 63, 67, 66]);
+}
+
+#[test]
 fn drum_tools_and_palette_use_a_cancellable_draft() {
     let mut h = Harness::drum_edit(false);
     h.size = vec2(800., 620.);
@@ -167,6 +182,43 @@ fn a_named_preset_and_an_example_can_coexist_without_renaming_last_chain() {
     ] {
         assert!(choices.iter().any(|(s, _)| s == label), "{label}");
     }
+}
+
+#[test]
+fn loading_an_example_keeps_the_edited_chain_available() {
+    let mut h = Harness::piano_roll([60, 64, 67]);
+    h.click("Tools");
+    h.click("Chop");
+    h.settle(3);
+    h.click("Add step");
+    h.settle(2);
+    h.click("Accent cycle");
+    h.click("Presets");
+    h.settle(2);
+    h.click("Loose pocket");
+    assert!(h.settle(2).shows("2   Humanize"));
+    h.click("Presets");
+    h.settle(2);
+    h.click("Resume draft");
+    let restored = h.settle(2);
+    assert!(restored.shows("1   Chop") && restored.shows("2   Accent cycle"));
+}
+
+#[test]
+fn a_broken_preset_file_still_shows_why_a_chain_cannot_apply() {
+    let mut h = Harness::piano_roll([60, 64, 67]);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("note-chains.json");
+    std::fs::write(&path, b"broken").unwrap();
+    h.studio.note_presets = crate::editor::tools_ui::Library::open(path);
+    let t = &mut h.studio.project.tracks[0];
+    let warning = format!("Step 1 · Chop: Unfreeze {} first", t.name);
+    t.frozen = Some(Frozen::single(0));
+    h.click("Tools");
+    h.click("Chop");
+    let out = h.settle(3);
+    assert!(out.shows("Could not read note-chains.json. Saving is off."));
+    assert!(out.shows(&warning), "{warning}");
 }
 
 #[test]

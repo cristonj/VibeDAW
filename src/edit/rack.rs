@@ -81,6 +81,20 @@ pub fn set_rack_step(
     step: f32,
     velocity: Option<f32>,
 ) -> Result<Option<usize>> {
+    if let Some((j, _)) = holder(track(p, i)?, beat) {
+        links::editable_notes(p, &[(i, j)])?;
+    }
+    write_step(p, (i, pitch), beat, step, velocity)
+}
+
+// Batch fills validate linked destinations once for the entire row.
+fn write_step(
+    p: &mut Project,
+    (i, pitch): (usize, u8),
+    beat: f32,
+    step: f32,
+    velocity: Option<f32>,
+) -> Result<Option<usize>> {
     ensure!(
         pitch < 128 && (0. ..MAX_BEATS).contains(&beat) && step >= MIN_NOTE_BEATS,
         "Choose a step inside the song"
@@ -152,15 +166,31 @@ pub fn fill_rack_row(
         r.check()?;
     }
     ensure!(step >= 1. / 64., "Choose a longer step");
+    ensure!(
+        range.start >= 0. && range.start < range.end && range.end <= MAX_BEATS,
+        "Choose a row inside the song"
+    );
     let steps = ((range.end - range.start) / step - 1e-3).ceil().max(0.) as usize;
+    let t = track(p, row.0)?;
+    let mut ids: Vec<_> = (0..steps)
+        .filter_map(|k| holder(t, range.start + k as f32 * step))
+        .map(|(j, _)| (row.0, j))
+        .collect();
+    ids.dedup();
+    links::editable_notes(p, &ids)?;
+    let mut draft = p.clone();
     for k in 0..steps {
         let beat = range.start + k as f32 * step;
         let hit = rhythm.is_some_and(|r| r.hit(k));
-        set_rack_step(p, row, beat, step, None)?;
+        write_step(&mut draft, row, beat, step, None)?;
         if hit {
-            set_rack_step(p, row, beat, step, Some(velocity))?;
+            write_step(&mut draft, row, beat, step, Some(velocity))?;
         }
     }
+    links::check_linked_notes(&draft, &ids)?;
+    sync_links(p, &mut draft);
+    draft.validate()?;
+    *p = draft;
     Ok(match rhythm {
         None => "Cleared the row".into(),
         Some(r) => format!("Filled {} hits per {} steps", r.hits, r.steps),
@@ -170,6 +200,47 @@ pub fn fill_rack_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rack_fill_must_fit_every_linked_copy() -> Result<()> {
+        let mut p = Project::default();
+        let mut t = Track::new("Kit", Sound::Drums);
+        t.clips.push(Clip::new("Bar", 0., 4.));
+        t.clips.push(Clip::new("Bar", 4., 4.));
+        p.tracks.push(t);
+        link(&mut p, &[(0, 0), (0, 1)])?;
+        let fill = |p: &mut Project, n| {
+            fill_rack_row(
+                p,
+                (0, 42),
+                0.0..8.,
+                0.25,
+                Some(chain::Rhythm::every(n)),
+                0.7,
+            )
+        };
+        let before = p.clone();
+        assert!(fill(&mut p, 3).unwrap_err().to_string().contains("unlink"));
+        assert_eq!(p, before);
+        fill(&mut p, 4)?;
+        assert_eq!(p.tracks[0].clips[0].notes.len(), 4);
+        assert_eq!(p.tracks[0].clips[0].notes, p.tracks[0].clips[1].notes);
+        let mut frozen = Track::new("Frozen", Sound::Drums);
+        frozen.clips.push(Clip::new("Copy", 0., 4.));
+        p.tracks.push(frozen);
+        link(&mut p, &[(0, 0), (1, 0)])?;
+        p.tracks[1].frozen = Some(Frozen::single(0));
+        let before = p.clone();
+        assert!(
+            fill(&mut p, 2)
+                .unwrap_err()
+                .to_string()
+                .contains("Unfreeze Frozen")
+        );
+        assert!(set_rack_step(&mut p, (0, 42), 0., 0.25, None).is_err());
+        assert_eq!(p, before);
+        Ok(())
+    }
 
     #[test]
     fn steps_are_notes_in_clips_across_tracks() {

@@ -195,30 +195,19 @@ impl Tool {
 
     /// Called on a draft. Each step consumes the complete output of the previous one.
     pub fn apply(&self, p: &mut Project, ids: &[ClipId]) -> Result<String> {
+        self.apply_among(p, ids, &[])
+    }
+
+    fn apply_among(&self, p: &mut Project, ids: &[ClipId], untouched: &[Note]) -> Result<String> {
         use Tool::*;
         self.check()?;
-        let mut links = std::collections::HashSet::new();
-        for &id in ids {
-            let track = track(p, id.0)?;
-            ensure!(track.frozen.is_none(), "Unfreeze {} first", track.name);
-            ensure!(
-                !self.melodic() || track.sound != Sound::Drums,
-                "Choose a melodic clip for {}",
-                self.name()
-            );
-            if let Some(link) = clip(p, id)?.link {
-                links.insert(link);
-            }
-        }
-        if !links.is_empty() {
-            for track in p.tracks.iter().filter(|t| t.frozen.is_some()) {
+        links::editable_notes(p, ids)?;
+        if self.melodic() {
+            for &(i, _) in ids {
                 ensure!(
-                    !track
-                        .clips
-                        .iter()
-                        .any(|c| c.link.is_some_and(|id| links.contains(&id))),
-                    "Unfreeze {} first",
-                    track.name
+                    track(p, i)?.sound != Sound::Drums,
+                    "Choose a melodic clip for {}",
+                    self.name()
                 );
             }
         }
@@ -239,7 +228,7 @@ impl Tool {
                 }
                 Ok(())
             }),
-            Rhythm(..) | Echo { .. } | Harmonize { .. } => self.generate(p, ids),
+            Rhythm(..) | Echo { .. } | Harmonize { .. } => self.generate(p, ids, untouched),
             Quantize {
                 grid,
                 strength,
@@ -294,26 +283,11 @@ impl Tool {
             Reverse => reverse_notes(p, ids),
             Invert => invert(p, ids),
         }?;
-        // Cue propagates links after the whole batch. Detect conflicting requests
-        // here, before either caller can overwrite one result with another.
-        if !links.is_empty() {
-            let mut intended = std::collections::HashMap::new();
-            for &id in ids {
-                let c = clip(p, id)?;
-                if let Some(link) = c.link
-                    && let Some(notes) = intended.insert(link, &c.notes)
-                {
-                    ensure!(
-                        *notes == c.notes,
-                        "Linked copies need different notes here. Select one copy or unlink them first."
-                    );
-                }
-            }
-        }
+        links::check_linked_notes(p, ids)?;
         Ok(label)
     }
 
-    fn generate(&self, p: &mut Project, ids: &[ClipId]) -> Result<String> {
+    fn generate(&self, p: &mut Project, ids: &[ClipId], untouched: &[Note]) -> Result<String> {
         let source = p.clone();
         let mut total = 0;
         midi::notes(p, ids, self.name(), |c| {
@@ -321,10 +295,11 @@ impl Tool {
             // first note-off. Give existing attacks priority over new voices.
             let mut voices = std::collections::HashSet::new();
             let mut attacks = std::collections::HashMap::<u8, Vec<f32>>::new();
+            let existing = c.notes.iter().chain(untouched);
             if matches!(self, Self::Harmonize { .. }) {
-                voices.extend(c.notes.iter().map(|n| (n.pitch, n.start.to_bits())));
+                voices.extend(existing.map(|n| (n.pitch, n.start.to_bits())));
             } else if matches!(self, Self::Echo { .. }) {
-                for n in &c.notes {
+                for n in existing {
                     attacks.entry(n.pitch).or_default().push(n.start);
                 }
                 for times in attacks.values_mut() {
@@ -435,6 +410,8 @@ pub(crate) fn run(
         "Enable at least one step"
     );
     let mut song = source.clone();
+    // Generators need to see the other attacks, but no step may edit them.
+    let mut untouched = Vec::new();
     if let Some(indices) = selection {
         ensure!(
             ids.len() == 1 && !indices.is_empty() && indices.windows(2).all(|w| w[0] < w[1]),
@@ -442,12 +419,21 @@ pub(crate) fn run(
         );
         let (i, j) = ids[0];
         let c = clip(source, (i, j))?;
-        let chosen: Option<Vec<_>> = indices.iter().map(|&k| c.notes.get(k).copied()).collect();
-        song.tracks[i].clips[j].notes = chosen.context("Note selection changed")?.into();
+        let mut chosen = Vec::with_capacity(indices.len());
+        let mut remaining = indices.iter().copied().peekable();
+        for (k, &n) in c.notes.iter().enumerate() {
+            if remaining.next_if_eq(&k).is_some() {
+                chosen.push(n);
+            } else {
+                untouched.push(n);
+            }
+        }
+        ensure!(remaining.next().is_none(), "Note selection changed");
+        song.tracks[i].clips[j].notes = chosen.into();
     }
     for (i, step) in steps.iter().enumerate().filter(|(_, s)| s.enabled) {
         step.tool
-            .apply(&mut song, ids)
+            .apply_among(&mut song, ids, &untouched)
             .with_context(|| format!("Step {} · {}", i + 1, step.tool.name()))?;
     }
     let selected = selection.map(|indices| {
@@ -462,12 +448,7 @@ pub(crate) fn run(
             indices.to_vec()
         } else {
             let result: Vec<_> = (0..out.len()).collect();
-            let mut rest = indices.iter().copied().peekable();
-            for (k, &n) in original.iter().enumerate() {
-                if rest.next_if_eq(&k).is_none() {
-                    out.push(n);
-                }
-            }
+            out.extend(untouched);
             result
         }
     });
