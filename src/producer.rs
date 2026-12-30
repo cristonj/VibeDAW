@@ -644,7 +644,7 @@ impl Proposal {
                 } => {
                     let signature = Signature::new(numerator, denominator);
                     p.set_meter(bar, Some(signature))?;
-                    format!("Time signature · {signature} from bar {bar}")
+                    format!("Time Signature · {signature} from bar {bar}")
                 }
                 Edit::Tempo { bpm } => {
                     ensure!(

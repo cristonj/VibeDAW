@@ -237,7 +237,7 @@ impl Studio {
             );
         }
 
-        group(ui, "Control sounds");
+        group(ui, "Control Sounds");
         self.sound_options(ui);
     }
 

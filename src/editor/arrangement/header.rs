@@ -14,7 +14,7 @@ impl Studio {
             .on_hover_text(if known {
                 format!("Song key · {}", self.project.key)
             } else if name.is_empty() {
-                "Song key".into()
+                "Song Key".into()
             } else {
                 format!(
                     "Vibe doesn't recognize \u{201c}{}\u{201d}, so scale highlighting is off",

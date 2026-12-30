@@ -493,7 +493,7 @@ impl Studio {
         };
         let frame = Frame::window(&ctx.style()).fill(PANEL).inner_margin(margin);
         place.max -= frame.total_margin().sum();
-        Window::new("Sheet music")
+        Window::new("Sheet Music")
             .id(id.with("window"))
             .title_bar(false)
             .collapsible(false)
@@ -503,7 +503,7 @@ impl Studio {
             .frame(frame)
             .show(ctx, |ui| {
                 ui.set_min_size(ui.available_size());
-                close = dialogs::title_row(ui, "Sheet music", 14.);
+                close = dialogs::title_row(ui, "Sheet Music", 14.);
                 let written = opt.active(&self.project).next().is_some();
                 ui.add_space(3.);
                 ui.horizontal_wrapped(|ui| {

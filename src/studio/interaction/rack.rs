@@ -63,7 +63,7 @@ fn choose_a_saved_rhythm_and_fill_without_reopening_the_row() {
     h.click("Tools");
     h.click("Rhythm");
     h.settle(3);
-    h.click("Name this chain");
+    h.click("Name This Chain");
     h.write("Kit cycle");
     let save = *h.settle(2).spots("Save").last().unwrap();
     h.click_at(save);

@@ -239,7 +239,7 @@ impl Studio {
                 }
                 if last && !intro {
                     let name = if saved { "Saved" } else { "Save tour" };
-                    let hint = "Run it again from Find any action";
+                    let hint = "Run it again from Find Any Action";
                     if ui
                         .add(InkButton::selectable(saved, name))
                         .on_hover_text(hint)

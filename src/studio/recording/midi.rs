@@ -414,7 +414,7 @@ impl Studio {
             let prefs = self.producer.studio_prefs().record;
             let first = !prefs.notes && prefs.direct;
             let place = format!("Start   {}", self.project.meter.place(m.start));
-            let (shown, away) = options(ctx, "Record notes", &place, |ui| {
+            let (shown, away) = options(ctx, "Record Notes", &place, |ui| {
                 audio = source_switch(ui, true);
                 self.midi_page(ui, &mut m, velocity, first);
                 settle(ui);

@@ -135,7 +135,7 @@ commands! {
     Duplicate, "Duplicate", "Duplicate", [Ctrl D], Studio, "copy repeat";
     Delete, "Delete selection", "Delete selection", [Delete], Studio, "remove";
     Split, "Split at playhead", "Split at playhead", [S], Studio, "cut slice";
-    Find, "Find and replace", "Find and replace", [Ctrl F], Studio, "search rename";
+    Find, "Find and Replace", "Find and Replace", [Ctrl F], Studio, "search rename";
     Mute, "Mute track", "Mute track", [M], Studio, "silence";
     Solo, "Solo track", "Solo track", [Shift S], Studio, "alone";
     AddTrack, "Add track", "Add track", [Ctrl Shift T], Studio, "new instrument";
@@ -168,9 +168,9 @@ commands! {
     Save, "Save", "Save", [Ctrl S], Global, "";
     SaveAs, "Save as", "Save as", [Ctrl Shift S], Global, "copy";
     Import, "Import audio", "Import audio or MIDI", [Ctrl I], Global, "add file recording sample";
-    Export, "Export audio", "Export audio", [Ctrl E], Global, "render bounce wav mp3 share download";
+    Export, "Export Audio", "Export Audio", [Ctrl E], Global, "render bounce wav mp3 share download";
     Settings, "Settings", "Settings", [Ctrl Comma], Global, "preferences options";
-    Palette, "Find any action", "Find any action", [Ctrl Shift P], Global, "";
+    Palette, "Find Any Action", "Find Any Action", [Ctrl Shift P], Global, "";
 }
 impl Row {
     /// The keys a command starts with on this system.

@@ -1,5 +1,7 @@
 # Vibe Connect protocol
 
+The [browser remote](browser-remote.md) uses the same Connect protocol through iroh's WebAssembly client. The browser requests WAV playback. Its local adapter handles saved downloads and cached songs in IndexedDB. Both the iOS and web adapters accept a local `core.resume` request to refresh network state after suspension. This request never goes to the host.
+
 Vibe Connect links a phone or another computer to a desktop running Vibe that
 **hosts** a library. This document is the contract between the desktop host
 (`src/studio/link/pc.rs`), the phone core (`mobile/core`) and the phone app

@@ -100,7 +100,7 @@ fn page_buttons_stay_under_the_pointer_and_keys_line_up() {
     for page in Page::all() {
         let out = d.open(page);
         let of = |name: &str| texts(&out).into_iter().find(|t| t.0 == name).unwrap().1.min;
-        spots.push([of("Settings"), of("Audio & MIDI"), of("Updates & about")]);
+        spots.push([of("Settings"), of("Audio & MIDI"), of("Updates & About")]);
     }
     assert!(spots.iter().all(|s| *s == spots[0]), "{spots:?}");
     let out = d.open(Page::Shortcuts);

@@ -44,7 +44,7 @@ import {
   s,
   type Screen,
 } from "./ui";
-import { poll, type Song, type Thread } from "./state";
+import { poll, refreshedSong, type Song, type Thread } from "./state";
 import { ProducerTools, type Choice } from "./ProducerTools";
 export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   const { id, thread, song } = route.params;
@@ -444,12 +444,14 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
   const [mixError, failMix] = useState("");
   const [retry, again] = useState(0);
   useEffect(() => {
-    if (!recheck || !revision) return;
+    if (!recheck || !revision || !activeSong) return;
     let current = true;
     failMix("");
-    call<{ song?: Song }>({ type: "song", id, knownRevision: revision })
-      .then(({ song }) => {
-        if (!current || !song || song.id !== id || song.revision === revision) return;
+    call<{ song?: Song; unchanged?: boolean }>({ type: "song", id, knownRevision: revision })
+      .then((reply) => {
+        if (!current) return;
+        const song = refreshedSong(activeSong, reply);
+        if (song.id !== id || (song === activeSong && playback.verified)) return;
         const known = cachedSong(id);
         if (known && known.revision !== revision && known.revision !== song.revision) return;
         remember(song);
@@ -457,7 +459,7 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
       })
       .catch((e) => { if (current) failMix(explain(e)); });
     return () => { current = false; };
-  }, [id, recheck, revision, bind, retry]);
+  }, [id, recheck, revision, bind, retry, activeSong, playback.verified]);
   if (!activeSong) return null;
   const pos = musicalPosition(activeSong, playback.time);
   return (
@@ -490,7 +492,7 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
             width: 44,
             height: 44,
             borderRadius: 22,
-            backgroundColor: playback.playing ? c.primary : c.subtle,
+            backgroundColor: playback.playing || playback.pending ? c.primary : c.subtle,
             alignItems: "center",
             justifyContent: "center",
           }}
@@ -521,6 +523,7 @@ const ThreadPlayback = React.memo(function ThreadPlayback({
       {!!(mixError || playback.error) && (
         <Pressable
           accessibilityRole="button"
+          style={{ minHeight: 44, justifyContent: "center" }}
           onPress={() => {
             if (mixError || /song changed/i.test(playback.error ?? ""))
               again((value) => value + 1);

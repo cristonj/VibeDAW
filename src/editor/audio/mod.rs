@@ -108,7 +108,7 @@ fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
         }
     };
     ui.separator();
-    context::submenu(ui, "Align to recording", |ui| {
+    context::submenu(ui, "Align to Recording", |ui| {
         ScrollArea::vertical().max_height(240.).show(ui, |ui| {
             for (i, t) in s.project.tracks.iter().enumerate() {
                 for (j, c) in t.clips.iter().enumerate() {
@@ -124,14 +124,14 @@ fn tools_menu(ui: &mut Ui, s: &mut Studio, ids: &[edit::ClipId]) {
         jobs::lyrics(s, ids.to_vec());
     }
     if let Some(reason) = jobs::frozen(&s.project, ids) {
-        menu::item(ui, "Split into stems", "", Some(&reason));
+        menu::item(ui, "Split into Stems", "", Some(&reason));
     } else if crate::stems::available() {
-        run(ui, "Split into stems", Tool::Stems);
+        run(ui, "Split into Stems", Tool::Stems);
     } else {
-        ui.add_enabled(false, InkButton::new("Split into stems"))
+        ui.add_enabled(false, InkButton::new("Split into Stems"))
             .on_disabled_hover_text("Not available for this processor yet.");
     }
-    run(ui, "Detect key and tempo", Tool::Detect);
+    run(ui, "Detect Key and Tempo", Tool::Detect);
     context::submenu(ui, "Extract groove", |ui| {
         if let Some((id, name, grid)) = super::tools_ui::groove_source(ui, s, false) {
             s.capture_groove(id, name, grid);

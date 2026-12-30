@@ -89,8 +89,8 @@ pub(super) fn intro(p: &Project, find: &str) -> anyhow::Result<Route> {
          "show":{"place":"piano_roll","highlight":["Mixer"]},"done":{"open":"mixer"}},
         {"text":"Every track has a fader, pan, effects and sends. The master is on the right.",
          "show":{"place":"mixer"}},
-        {"text":"Record your voice, an instrument or a MIDI keyboard. The first time, Vibe asks which input to use.",
-         "show":{"highlight":["Record audio"]}},
+        {"text":"Record your voice, an instrument or a MIDI Keyboard. The first time, Vibe asks which input to use.",
+         "show":{"highlight":["Record Audio"]}},
         {"text":"The Browser has sounds, loops and presets. Drag one into the song.",
          "show":{"highlight":["Browser"]}},
         {"text":"Tell Cue what you want, such as “make the bass busier in bar 5”, and it edits the song. It works through an AI app you sign in to.",
@@ -169,7 +169,7 @@ impl Studio {
     pub(super) fn leave_welcome(&mut self) {
         if std::mem::take(&mut self.guide.welcome) {
             self.guide.say(
-                "Take the tour any time from Settings · Updates & about".into(),
+                "Take the tour any time from Settings · Updates & About".into(),
                 None,
             );
         }
@@ -241,7 +241,7 @@ impl Studio {
         let text = match (finished, walk.intro) {
             (true, true) => "That’s the tour".into(),
             (true, false) => format!("Finished · {}", walk.route.name),
-            (false, true) => "Take the tour any time from Settings · Updates & about".into(),
+            (false, true) => "Take the tour any time from Settings · Updates & About".into(),
             (false, false) => format!("Left the tour · {}", walk.route.name),
         };
         self.guide.say(text, walk.back.filter(|_| !walk.intro));
@@ -466,7 +466,7 @@ fn the_first_look_around_works_in_any_song() {
     }
     assert!(safe("Mixer", Place::PianoRoll) && safe("Mute", Place::Mixer));
     for (name, place) in [
-        ("Record audio", Place::TopBar),
+        ("Record Audio", Place::TopBar),
         ("Delete", Place::Mixer),
         ("Sign in", Place::Providers),
         ("Follow playhead", Place::General),

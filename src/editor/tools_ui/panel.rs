@@ -78,7 +78,7 @@ impl Studio {
         if !panel.follow(self) {
             panel.dismiss(self, true);
             self.status =
-                "The notes changed. Choose Note chains → Resume draft to try again.".into();
+                "The notes changed. Choose Note Chains → Resume Draft to try again.".into();
             return;
         }
         let mut close = false;
@@ -96,7 +96,7 @@ impl Studio {
             )
             .show(ctx, |ui| {
                 ui.set_width(WIDTH);
-                close = title_row(ui, "Note chain", 16.);
+                close = title_row(ui, "Note Chain", 16.);
                 ui.spacing_mut().item_spacing = vec2(8., 7.);
                 ui.add_space(3.);
                 apply = panel.contents(ui, self);
@@ -214,12 +214,12 @@ impl Panel {
             ui.allocate_ui_with_layout(vec2(width, HEIGHT), layout, |ui| {
                 ui.set_width(width);
                 let Some(step) = self.recipe.steps.get_mut(self.at) else {
-                    ui.label(title("Build a chain", 15.));
+                    ui.label(title("Build a Chain", 15.));
                     label(ui, "Add a step or open a preset. Each step uses the notes from the one before it.");
                     return;
                 };
                 ui.horizontal(|ui| {
-                    ui.label(title(step.tool.name(), 15.));
+                    ui.label(title(crate::language::tr(step.tool.name()), 17.));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let name = if step.enabled { "On" } else { "Off" };
                         ui.add(switch(&mut step.enabled, name, MINT))
@@ -261,7 +261,7 @@ impl Panel {
             let which = if self.selection.is_some() {
                 "Selection"
             } else {
-                "Whole clip"
+                "Whole Clip"
             };
             format!("{which} · {}", clip.name)
         };
@@ -338,7 +338,14 @@ impl Panel {
                         self.listen(s);
                     }
                 }
-                if segments(ui, &mut self.after, &[(false, "Before"), (true, "After")]) {
+                if segments(
+                    ui,
+                    &mut self.after,
+                    &[
+                        (false, crate::language::tr("Before")),
+                        (true, crate::language::tr("After")),
+                    ],
+                ) {
                     if playing {
                         self.listen(s);
                     }
@@ -347,9 +354,9 @@ impl Panel {
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_enabled_ui(ready, |ui| {
-                    apply = primary(ui, "Apply").clicked();
+                    apply = primary(ui, crate::language::tr("Apply")).clicked();
                 });
-                if ui.ink_button("Cancel").clicked() {
+                if ui.ink_button(crate::language::tr("Cancel")).clicked() {
                     ui.close_kind(UiKind::Modal);
                 }
             });
@@ -373,7 +380,7 @@ impl Panel {
                 }
             });
             let input = TextEdit::singleline(&mut self.recipe.name)
-                .hint_text("Name this chain")
+                .hint_text("Name This Chain")
                 .char_limit(presets::NAME)
                 .desired_width(208.);
             if ui.add(input_box(input, false)).changed() {
@@ -383,7 +390,7 @@ impl Panel {
             let name = self.recipe.name.trim();
             let exists = s.note_presets.chains().contains_key(name);
             if self.deleting {
-                if ui.ink_button("Delete preset").clicked() {
+                if ui.ink_button("Delete Preset").clicked() {
                     self.message = match s.note_presets.delete(name) {
                         Ok(()) => "Deleted preset".into(),
                         Err(e) => e.to_string(),
@@ -400,8 +407,12 @@ impl Panel {
                 if ui
                     .add_enabled(
                         enabled,
-                        InkButton::new(if exists { "Replace" } else { "Save" })
-                            .leading(Icon::Save, DIM),
+                        InkButton::new(if exists {
+                            "Replace"
+                        } else {
+                            crate::language::tr("Save")
+                        })
+                        .leading(Icon::Save, DIM),
                     )
                     .clicked()
                 {
@@ -424,7 +435,7 @@ impl Panel {
         let steps = &mut self.recipe.steps;
         ui.horizontal(|ui| {
             ui.add_enabled_ui(steps.len() < MAX_STEPS, |ui| {
-                ui.ink_menu_button("Add step", |ui| {
+                ui.ink_menu_button(crate::language::tr("Add Step"), |ui| {
                     ui.set_width(202.);
                     ScrollArea::vertical().max_height(330.).show(ui, |ui| {
                         ui.vertical_centered_justified(|ui| {
@@ -436,7 +447,7 @@ impl Panel {
                             for t in s.tools().into_iter().chain(grooves) {
                                 let name = match &t {
                                     Tool::Groove(g, _) => format!("Groove · {}", g.name),
-                                    _ => t.name().to_owned(),
+                                    _ => crate::language::tr(t.name()).to_owned(),
                                 };
                                 if ui
                                     .add(InkButton::new(name.clone()).truncate())
@@ -472,7 +483,7 @@ impl Panel {
                 ui.spacing_mut().item_spacing.y = 3.;
                 ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
                     for (k, step) in steps.iter().enumerate() {
-                        let name = format!("{}   {}", k + 1, step.tool.name());
+                        let name = format!("{}   {}", k + 1, crate::language::tr(step.tool.name()));
                         let text = RichText::new(name).color(if step.enabled { FG } else { DIM });
                         let hit = ui.add(
                             InkButton::selectable(k == self.at, text)
@@ -508,12 +519,12 @@ impl Panel {
             if button(
                 !steps.is_empty() && steps.len() < MAX_STEPS,
                 Icon::Copy,
-                "Duplicate step",
+                "Duplicate Step",
             ) {
                 steps.insert(at + 1, steps[at].clone());
                 self.at += 1;
             }
-            if button(!steps.is_empty(), Icon::Trash, "Remove step") {
+            if button(!steps.is_empty(), Icon::Trash, "Remove Step") {
                 steps.remove(at);
                 self.at = at.min(steps.len().saturating_sub(1));
             }

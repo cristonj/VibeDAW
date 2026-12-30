@@ -60,6 +60,8 @@ Audio goes through WASAPI, Core Audio or ALSA. To try an ASIO driver on Windows,
 | `src/panel.rs`, `src/panel/`, `src/producer.rs`, `src/producer/` | Cue panel, live edits, instructions and skills |
 | `src/providers.rs`, `src/providers/` | Codex App Server, Antigravity ACP and Claude Code clients, plan limits and the usage ledger |
 | `src/studio/settings.rs`, `src/studio/settings/` | Settings window, one file per larger page |
+| `mobile/browser/`, `scripts/remote.py` | [Browser remote build](browser-remote.md), WebAssembly transport and installable app shell |
+| `src/language.rs`, `mobile/app/src/languages.json`, `site/language.js` | [Language matching, shared interface text and translation checks](localization.md) |
 | `site/`, `sync/` | Portal and account connections. Netlify publishes only the allowlisted files in `dist-portal/` |
 | `scripts/` | Installer definition, packaging and brand tools |
 | `legal/` | Historical web policies, kept as records. They are not desktop policies |
@@ -245,4 +247,4 @@ Run `python3 scripts/desktop.py linux` after a release build on Linux. For macOS
 
 When preparing the publication commit, run `python scripts/release.py --stage-links vX.Y.Z` in a separate checkout to match the guide, site and portal versions to Cargo. Keep those link changes off main until the assets have been published and verified. Download the Windows, universal Mac and two Linux artifacts into a single folder, one subdirectory per artifact. Run `python scripts/release.py <artifact-directory> <empty-output-directory>` with Python 3.11 or later to verify the packages and generate one SHA-256 manifest. Publish the MSI, portable EXE, universal DMG, four Linux files and manifest on the GitHub release tagged at the tested source. Verify every asset anonymously before pushing the portal to main.
 
-Netlify runs `python3 scripts/portal.py` and publishes the allowlisted files in `dist-portal`. All installer links go to versioned GitHub Releases URLs. Run `python -B scripts/test_portal.py` to check that boundary.
+Netlify builds the [browser remote](browser-remote.md#implementation-and-local-checks) with `python3 scripts/portal.py --with-remote` and publishes the allowlisted files in `dist-portal`. All installer links go to versioned GitHub Releases URLs. Run `python -B scripts/test_portal.py` to check that boundary.

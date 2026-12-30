@@ -7,7 +7,7 @@ top_bar
 	Mute speakers
 	Play or pause
 	Position
-	Record audio
+	Record Audio
 	Redo
 	Return to the beginning
 	Save
@@ -16,7 +16,7 @@ top_bar
 	Stop
 	Stop looping
 	Tempo
-	Time signature
+	Time Signature
 	Toggle Cue
 	Undo
 arrangement
@@ -47,9 +47,9 @@ piano_roll
 	In key
 	Mixer
 	Note length
-	Notes & lyrics
+	Notes & Lyrics
 	Paint
-	Piano roll
+	Piano Roll
 	Rack
 	Select
 	Show lane
@@ -69,8 +69,8 @@ rack
 	Mixer
 	Mute
 	Next bars
-	Notes & lyrics
-	Piano roll
+	Notes & Lyrics
+	Piano Roll
 	Previous bars
 	Rack
 	Snap
@@ -85,13 +85,13 @@ mixer
 	Low pass *
 	Mixer
 	Mute *
-	Notes & lyrics
+	Notes & Lyrics
 	Pan *
-	Piano roll
+	Piano Roll
 	Rack
 	Solo *
 	Space *
-	VST 3 plug-ins *
+	VST 3 Plug-ins *
 	Volume *
 	Write
 automation
@@ -106,9 +106,9 @@ automation
 	Low pass
 	Mixer
 	More
-	Notes & lyrics
+	Notes & Lyrics
 	Pan
-	Piano roll
+	Piano Roll
 	Rack
 	Snap
 	Space
@@ -125,12 +125,12 @@ lyrics
 	Lyric
 	Mixer
 	Note
-	Notes & lyrics
-	Piano roll
+	Notes & Lyrics
+	Piano Roll
 	Prompter
 	Rack
 	Remove
-	Sheet music
+	Sheet Music
 producer
 	Add files, a mention or your voice
 	Hide Cue
@@ -160,9 +160,9 @@ browser
 file_menu
 	Arrangement
 	Close project
-	Control sounds…
+	Control Sounds…
 	Credits
-	Find any action…
+	Find Any Action…
 	Fork project
 	Guide
 	History
@@ -176,7 +176,7 @@ file_menu
 	Save
 	Save as…
 	Settings…
-	Sheet music…
+	Sheet Music…
 export_menu
 	All MIDI…
 	Audio mix…
@@ -193,22 +193,22 @@ clip_menu
 	Mute clip
 	Start
 tools_menu
-	Accent cycle
+	Accent Cycle
 	Arpeggiate
 	Chop
-	Flip time
-	Ghost notes
+	Flip Time
+	Ghost Notes
 	Glue
 	Groove
 	Harmonize
 	Humanize
-	Invert pitch
+	Invert Pitch
 	Lengths
-	Note chains
-	Note echo
+	Note Chains
+	Note Echo
 	Quantize
 	Rhythm
-	Snap to project key
+	Snap to Project Key
 	Strum
 	Tap tempo
 	Transpose
@@ -349,14 +349,14 @@ teleprompter
 	Next line
 	Play
 	Previous line
-	Record audio
+	Record Audio
 recording
 	Between bars
 	Check levels
 	Count-in
 	Hear the input
-	MIDI keyboard
-	Microphone or instrument
+	MIDI Keyboard
+	Microphone or Instrument
 	New audio track
 	Off
 	Play the song while recording
@@ -365,8 +365,8 @@ recording
 record_midi
 	Count-in
 	Keep
-	MIDI keyboard
-	Microphone or instrument
+	MIDI Keyboard
+	Microphone or Instrument
 	Notes already there
 	Off
 	Play with the computer keys
@@ -389,15 +389,16 @@ settings
 	Cue side
 	Editing
 	Editor
-	Files & sharing
+	Files & Sharing
 	Find
 	Follow playhead
 	Follow style
 	General
 	Interface size
+	Language
 	Left
 	Lyrics
-	Master effects
+	Master Effects
 	Minutes
 	Page
 	Panels and sizes
@@ -408,9 +409,10 @@ settings
 	Reset layout
 	Right
 	Shortcuts
+	System
 	Timeline zoom
 	Track headers
-	Updates & about
+	Updates & About
 	Usage
 settings_audio
 	Automatic

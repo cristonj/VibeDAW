@@ -124,7 +124,7 @@ fn record_setup_ink_and_gutters_fit_at_desktop_scales() {
                 end = r.right();
             }
         };
-        row(&["Start   1.1.1", "Record audio"]);
+        row(&["Start   1.1.1", "Record Audio"]);
         row(&["Studio microphone", "Rescan"]);
         row(&["Input 1 (mono)", "into", "New audio track"]);
         row(&["Cancel", "Check levels"]);
@@ -156,12 +156,12 @@ fn record_follows_the_selected_track_and_what_is_plugged_in() {
     s.open_recording();
     tick(&mut s, &ctx, 1., vec![]);
     let out = tick(&mut s, &ctx, 1., vec![]);
-    out.ink("Record audio");
-    let out = press(&mut s, out.ink("MIDI keyboard").center());
-    out.ink("Record notes");
+    out.ink("Record Audio");
+    let out = press(&mut s, out.ink("MIDI Keyboard").center());
+    out.ink("Record Notes");
     out.ink("USB piano");
-    let out = press(&mut s, out.ink("Microphone or instrument").center());
-    out.ink("Record audio");
+    let out = press(&mut s, out.ink("Microphone or Instrument").center());
+    out.ink("Record Audio");
     press(&mut s, out.ink("Cancel").center());
     assert!(!s.recording.open);
     // An audio track can't play notes. The first instrument takes them.
@@ -235,7 +235,7 @@ fn the_first_take_asks_and_later_ones_start_at_once() {
     s.select(0, None);
     s.record_now();
     let out = settle(&mut s, &ctx, 1.);
-    out.ink("Record audio");
+    out.ink("Record Audio");
     out.ink("Next time Record starts right away. Right-click it for these options.");
     s.recording.plan.count = 2;
     s.recording.backing = false;
@@ -317,7 +317,7 @@ fn both_pages_keep_the_tabs_and_count_in_where_they_are() {
         s.begin_recording(notes, false);
         let out = settle(&mut s, &ctx, 1.);
         spots.push(
-            ["MIDI keyboard", "Count-in", "Cancel"].map(|name| out.ink(name).center().y.round()),
+            ["MIDI Keyboard", "Count-in", "Cancel"].map(|name| out.ink(name).center().y.round()),
         );
         s.recording.open = false;
         s.recording.midi = Default::default();

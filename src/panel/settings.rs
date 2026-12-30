@@ -132,6 +132,7 @@ pub(crate) struct StudioPrefs {
     pub zoom: f32,
     /// How large the whole interface is drawn.
     pub interface: f32,
+    pub language: crate::language::Language,
     pub velocity: f32,
     pub length: f32,
     /// Notes drawn or moved in the piano roll land in the song's key.
@@ -184,6 +185,7 @@ impl Default for StudioPrefs {
             snap: crate::editor::Snap::SIXTEENTH,
             zoom: 1.,
             interface: 1.,
+            language: Default::default(),
             velocity: 0.76,
             length: 0.5,
             in_key: false,

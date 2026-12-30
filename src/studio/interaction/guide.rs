@@ -52,7 +52,7 @@ fn passing(h: &Harness, place: Place, name: &str) -> bool {
         || keys
         || bars
         || count
-        || (place == Place::Actions && name != "Find any action")
+        || (place == Place::Actions && name != "Find Any Action")
         || name == p.name
         || name.contains("  /  ")
         || name.len() > 48

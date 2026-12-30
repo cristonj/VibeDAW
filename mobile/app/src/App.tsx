@@ -179,7 +179,7 @@ function Pair({ done }: { done: () => void }) {
             fontSize: type.body.fontSize,
             color: c.foreground,
           }}
-          placeholder={t("Or paste the pairing code")}
+          placeholder={scanner ? t("Or paste the pairing code") : t("Pairing code")}
           placeholderTextColor={c.muted}
           value={code}
           onChangeText={set}
@@ -420,9 +420,9 @@ function Songs({ navigation, route, reset }: Screen<"Songs"> & { reset: () => vo
     <>
       <Sheet open={confirm} close={() => ask(false)}>
         <Txt role="title">{t("Unlink This Device")}</Txt>
-        <Txt>Unlinking removes this device’s downloads, playlists and unsent drafts. Projects on the computer stay in place.</Txt>
+        <Txt>{t("Unlinking removes this device’s downloads, playlists and unsent drafts. Projects on the computer stay in place.")}</Txt>
         <Button label={t("Cancel")} on={() => ask(false)} />
-        <Button label={t("Unlink This Device")} on={leave} />
+        <Button danger label={t("Unlink This Device")} on={leave} />
       </Sheet>
       {settings && <Usage close={() => openSettings(false)} />}
       <FlatList

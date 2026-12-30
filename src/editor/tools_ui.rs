@@ -151,9 +151,9 @@ impl Studio {
 
     fn starters(&self) -> Vec<Recipe> {
         let mut all = vec![
-            ("Three in eight", vec![rhythm(), accent(), humanize()]),
+            ("Three in Eight", vec![rhythm(), accent(), humanize()]),
             (
-                "Loose pocket",
+                "Loose Pocket",
                 vec![
                     Tool::Quantize {
                         grid: 0.25,
@@ -167,14 +167,14 @@ impl Studio {
         ];
         if self.melodic_tools() {
             all.push((
-                "Rolling chords",
+                "Rolling Chords",
                 vec![
                     Tool::Arpeggiate(Direction::UpDown, 0.25),
                     accent(),
                     Tool::Length(0.75),
                 ],
             ));
-            all.push(("Echoing fifths", vec![harmony(), Tool::Strum(0.04), echo()]));
+            all.push(("Echoing Fifths", vec![harmony(), Tool::Strum(0.04), echo()]));
         }
         all.into_iter()
             .map(|(name, tools)| Recipe {
@@ -189,14 +189,14 @@ impl Studio {
     fn chain_choices(&self) -> Vec<(&'static str, String, Recipe)> {
         let mut choices = Vec::new();
         if let Some(draft) = &self.note_presets.draft {
-            choices.push(("", "Resume draft".into(), draft.clone()));
+            choices.push(("", "Resume Draft".into(), draft.clone()));
         }
         if !self.note_presets.last().is_empty() {
             let last = Recipe {
                 name: String::new(),
                 steps: self.note_presets.last().to_vec(),
             };
-            choices.push(("", "Last note chain".into(), last));
+            choices.push(("", "Last Note Chain".into(), last));
         }
         for (name, steps) in self.note_presets.chains() {
             let recipe = Recipe {
@@ -326,9 +326,9 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
             *out = Some(Command::Clear);
         }
     } else {
-        label(ui, "Whole clip");
+        label(ui, "Whole Clip");
     }
-    submenu(ui, "Note chains", |ui| {
+    submenu(ui, crate::language::tr("Note Chains"), |ui| {
         ui.set_width(218.);
         start(
             ui,
@@ -401,7 +401,7 @@ pub(super) fn controls(ui: &mut Ui, studio: &Studio, out: &mut Option<Command>) 
     ui.separator();
     if melodic {
         let mut ghosts = ghost_notes(ui.ctx());
-        if tick(ui, &mut ghosts, "Ghost notes").changed() {
+        if tick(ui, &mut ghosts, "Ghost Notes").changed() {
             ui.data_mut(|d| d.insert_temp(Id::new(GHOST_NOTES_ID), ghosts));
         }
     }
@@ -461,9 +461,9 @@ pub(super) fn groove_source(
     });
     let replaces = s.project.grooves.iter().any(|g| g.name == name.trim());
     let caption = if replaces {
-        "Replace from this clip"
+        "Replace from This Clip"
     } else {
-        "Extract from this clip"
+        "Extract from This Clip"
     };
     ui.add_enabled_ui(!name.trim().is_empty(), |ui| {
         if ui.ink_button(caption).clicked() {
@@ -471,7 +471,7 @@ pub(super) fn groove_source(
             ui.close();
         }
         if audio_list {
-            submenu(ui, "Extract from audio", |ui| {
+            submenu(ui, "Extract from Audio", |ui| {
                 ScrollArea::vertical().max_height(190.).show(ui, |ui| {
                     let mut any = false;
                     for (i, t) in s.project.tracks.iter().enumerate() {

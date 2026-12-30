@@ -15,8 +15,8 @@ fn selected_chain_previews_applies_once_and_undo_restores_linked_notes() {
     h.click("Rhythm");
     let panel = h.settle(3);
     for name in [
-        "Note chain",
-        "Add step",
+        "Note Chain",
+        "Add Step",
         "Save",
         "Cancel",
         "Apply",
@@ -29,11 +29,11 @@ fn selected_chain_previews_applies_once_and_undo_restores_linked_notes() {
             "{name}"
         );
     }
-    h.click("Add step");
+    h.click("Add Step");
     h.settle(2);
-    h.click("Accent cycle");
+    h.click("Accent Cycle");
     let out = h.settle(2);
-    assert!(out.shows("2   Accent cycle"));
+    assert!(out.shows("2   Accent Cycle"));
     assert_eq!(before, h.studio.project);
     h.click("Before");
     assert!(h.studio.note_preview().is_none());
@@ -76,7 +76,7 @@ fn drum_tools_and_palette_use_a_cancellable_draft() {
     let before = h.studio.project.clone();
     let menu = h.click("Tools");
     assert!(menu.shows("Rhythm") && !menu.shows("Harmonize"));
-    h.click("Note echo");
+    h.click("Note Echo");
     h.settle(3);
     assert!(h.studio.note_chain.is_some());
     h.click("Cancel");
@@ -106,7 +106,7 @@ fn a_background_change_cannot_be_overwritten_by_a_preview() {
     assert_eq!(h.pitches(), [60, 62, 67]);
     h.studio.palette.open = true;
     h.settle(3);
-    h.write("Resume draft");
+    h.write("Resume Draft");
     h.key(Key::Enter);
     assert!(h.settle(3).shows("1   Harmonize"));
     h.key(Key::Escape);
@@ -122,11 +122,11 @@ fn unrelated_mix_edits_survive_a_chain_and_draft_selection_follows_the_results()
     h.click("Tools");
     h.click("Chop");
     h.settle(3);
-    h.click("Add step");
+    h.click("Add Step");
     h.settle(2);
-    h.click("Accent cycle");
+    h.click("Accent Cycle");
     h.studio.project.tracks[1].volume_db = -17.;
-    assert!(h.settle(2).shows("2   Accent cycle"));
+    assert!(h.settle(2).shows("2   Accent Cycle"));
     let preview = h.studio.note_preview().unwrap();
     assert!(preview.picked(0) && preview.picked(1) && !preview.picked(2));
     assert_eq!(h.studio.note, Some(2));
@@ -142,14 +142,14 @@ fn a_named_preset_and_an_example_can_coexist_without_renaming_last_chain() {
     h.click("Tools");
     h.click("Chop");
     h.settle(3);
-    h.click("Name this chain");
-    h.write("Three in eight");
-    assert!(h.settle(2).shows("Three in eight"));
+    h.click("Name This Chain");
+    h.write("Three in Eight");
+    assert!(h.settle(2).shows("Three in Eight"));
     let save = *h.settle(2).spots("Save").last().unwrap();
     h.click_at(save);
     let saved = h.settle(2);
     assert!(
-        saved.shows("Saved Three in eight"),
+        saved.shows("Saved Three in Eight"),
         "save at {save:?}, {:?}",
         h.studio
             .note_actions()
@@ -159,16 +159,16 @@ fn a_named_preset_and_an_example_can_coexist_without_renaming_last_chain() {
     );
     h.click("Apply");
     h.click("Tools");
-    h.click("Accent cycle");
+    h.click("Accent Cycle");
     h.settle(3);
     h.click("Presets");
     let menu = h.settle(3);
     assert!(menu.shows("Saved") && menu.shows("Examples"));
-    h.click("Last note chain");
+    h.click("Last Note Chain");
     let out = h.settle(3);
-    assert!(out.shows("1   Chop") && out.shows("Name this chain"));
+    assert!(out.shows("1   Chop") && out.shows("Name This Chain"));
     h.click("On");
-    h.click("Name this chain");
+    h.click("Name This Chain");
     h.write("Bypassed");
     let save = *h.settle(2).spots("Save").last().unwrap();
     h.click_at(save);
@@ -176,8 +176,8 @@ fn a_named_preset_and_an_example_can_coexist_without_renaming_last_chain() {
     h.click("Cancel");
     let choices = h.studio.note_actions();
     for label in [
-        "Three in eight (saved)",
-        "Three in eight (example)",
+        "Three in Eight (saved)",
+        "Three in Eight (example)",
         "Bypassed (saved)",
     ] {
         assert!(choices.iter().any(|(s, _)| s == label), "{label}");
@@ -190,18 +190,18 @@ fn loading_an_example_keeps_the_edited_chain_available() {
     h.click("Tools");
     h.click("Chop");
     h.settle(3);
-    h.click("Add step");
+    h.click("Add Step");
     h.settle(2);
-    h.click("Accent cycle");
+    h.click("Accent Cycle");
     h.click("Presets");
     h.settle(2);
-    h.click("Loose pocket");
+    h.click("Loose Pocket");
     assert!(h.settle(2).shows("2   Humanize"));
     h.click("Presets");
     h.settle(2);
-    h.click("Resume draft");
+    h.click("Resume Draft");
     let restored = h.settle(2);
-    assert!(restored.shows("1   Chop") && restored.shows("2   Accent cycle"));
+    assert!(restored.shows("1   Chop") && restored.shows("2   Accent Cycle"));
 }
 
 #[test]

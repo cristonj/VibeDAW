@@ -254,19 +254,19 @@ pub(super) enum Tool {
 impl Tool {
     pub fn title(&self) -> &'static str {
         match self {
-            Self::Noise(_) => "Reduce noise",
-            Self::Clicks(_) => "Remove clicks",
-            Self::Clip => "Repair clipping",
-            Self::Hum(_) => "Remove hum",
+            Self::Noise(_) => "Reduce Noise",
+            Self::Clicks(_) => "Remove Clicks",
+            Self::Clip => "Repair Clipping",
+            Self::Hum(_) => "Remove Hum",
             Self::Ess(_) => "De-ess",
-            Self::Breath(_) => "Quiet breaths",
-            Self::Tune(_) => "Tune vocal",
-            Self::Stems => "Split into stems",
-            Self::Align(_) => "Align to recording",
-            Self::Detect => "Detect key and tempo",
+            Self::Breath(_) => "Quiet Breaths",
+            Self::Tune(_) => "Tune Vocal",
+            Self::Stems => "Split into Stems",
+            Self::Align(_) => "Align to Recording",
+            Self::Detect => "Detect Key and Tempo",
             Self::Peak(_) | Self::Lufs(_) => "Normalize",
-            Self::Strip(..) => "Strip silence",
-            Self::Quantize(..) => "Quantize attacks",
+            Self::Strip(..) => "Strip Silence",
+            Self::Quantize(..) => "Quantize Attacks",
         }
     }
     /// The same tool with its usual settings.

@@ -41,6 +41,11 @@ pub fn fonts() -> FontDefinitions {
         "inter-bold",
         FontData::from_static(include_bytes!("skin/inter/Inter-Bold.ttf")),
     );
+    // Latin subset from the site's Inter variable font, wght 800, opsz 14.
+    let heading = faces(
+        "inter-heading",
+        FontData::from_static(include_bytes!("skin/inter/Inter-ExtraBold.ttf")),
+    );
     // The same letters with digits of one width, for numbers that keep changing.
     let digits = faces(
         "inter-digits",
@@ -64,6 +69,9 @@ pub fn fonts() -> FontDefinitions {
         if let Ok(data) = system("seguisb.ttf") {
             fallback.insert(0, faces("system", data));
         }
+        if let Ok(data) = system("msyh.ttc") {
+            fallback.push(faces("chinese", data));
+        }
         if let Ok(data) = system("consolab.ttf") {
             let digits = faces("digits", data);
             f.families
@@ -86,6 +94,18 @@ pub fn fonts() -> FontDefinitions {
             fallback.insert(0, faces("system", FontData::from_owned(data)));
         }
     }
+    #[cfg(not(windows))]
+    if let Some(data) = [
+        "/System/Library/Fonts/PingFang.ttc",
+        "/System/Library/Fonts/STHeiti Light.ttc",
+        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+        "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc",
+    ]
+    .iter()
+    .find_map(|path| std::fs::read(path).ok())
+    {
+        fallback.push(faces("chinese", FontData::from_owned(data)));
+    }
     let family = |first| {
         std::iter::once(first)
             .chain(fallback.clone())
@@ -99,6 +119,10 @@ pub fn fonts() -> FontDefinitions {
         list.insert(0, digits);
         f.families.insert(FontFamily::Name(name.into()), list);
     }
+    let mut headings = family(heavy.clone());
+    headings.insert(0, heading);
+    f.families
+        .insert(FontFamily::Name("heading".into()), headings);
     f.families.insert(FontFamily::Proportional, family(medium));
     f.families
         .insert(FontFamily::Name("bold".into()), family(heavy));

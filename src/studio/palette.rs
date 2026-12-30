@@ -79,7 +79,7 @@ impl Studio {
         for (name, recipe) in self.note_actions() {
             all.push(Entry {
                 name,
-                note: "Note chain".into(),
+                note: "Note Chain".into(),
                 also: "tools midi notes",
                 go: Go::Notes(recipe),
             });
@@ -192,7 +192,7 @@ impl Studio {
         let mut open = true;
         let height = (ctx.screen_rect().height() - 200.).clamp(150., 380.);
         let mut typed = false;
-        studio_window(ctx, "Find any action", &mut open, 480., |ui| {
+        studio_window(ctx, "Find Any Action", &mut open, 480., |ui| {
             ui.spacing_mut().item_spacing.y = 6.;
             let field = ui.add(input_box(
                 TextEdit::singleline(&mut self.palette.query)
@@ -281,7 +281,7 @@ fn the_palette_finds_actions_by_everyday_words() {
         |s: &mut Studio, query: &str| s.palette_found(query).into_iter().next().map(|e| e.name);
     assert_eq!(top(&mut s, "mixer").as_deref(), Some("Show mixer"));
     assert_eq!(top(&mut s, "volume").as_deref(), Some("Show mixer"));
-    assert_eq!(top(&mut s, "render").as_deref(), Some("Export audio"));
+    assert_eq!(top(&mut s, "render").as_deref(), Some("Export Audio"));
     assert_eq!(
         top(&mut s, "sett prov").as_deref(),
         Some("Settings · Providers")

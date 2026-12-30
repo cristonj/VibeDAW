@@ -22,37 +22,37 @@ macro_rules! places {
     };
 }
 places! {
-    TopBar "top_bar" "Top bar" "the top bar" "transport play tempo";
+    TopBar "top_bar" "Top Bar" "the top bar" "transport play tempo";
     Arrangement "arrangement" "Arrangement" "the arrangement" "timeline tracks clips song";
-    PianoRoll "piano_roll" "Piano roll" "the piano roll" "notes editor midi drums steps audio clip";
+    PianoRoll "piano_roll" "Piano Roll" "the piano roll" "notes editor midi drums steps audio clip";
     Rack "rack" "Rack" "the rack" "channel rack step sequencer patterns beats";
     Mixer "mixer" "Mixer" "the mixer" "volume pan faders levels sends routing";
     Automation "automation" "Automation" "automation" "envelope curve lane";
-    Lyrics "lyrics" "Notes & lyrics" "the lyrics" "words markers cues";
+    Lyrics "lyrics" "Notes & Lyrics" "the lyrics" "words markers cues";
     Producer "producer" "Cue" "Cue" "chat ai assistant message producer";
     Threads "threads" "Threads" "the threads" "conversations chats";
     Browser "browser" "Browser" "the browser" "sounds samples loops presets library files";
-    FileMenu "file_menu" "File menu" "the File menu" "open save import";
-    ExportMenu "export_menu" "Export menu" "the Export menu" "midi stems wav";
-    ClipMenu "clip_menu" "Clip menu" "the Clip menu" "clip name start length";
-    ToolsMenu "tools_menu" "Tools menu" "the Tools menu" "quantize humanize strum arpeggio transpose rhythm accent echo harmonize chain";
-    Speakers "speakers" "Speakers and metering" "the volume menu" "master volume loudness mono stereo monitor";
-    SongKey "song_key" "Song key" "the song's key" "scale minor major";
-    TimeSignature "time_signature" "Time signature" "the time signature" "meter 4/4 3/4";
+    FileMenu "file_menu" "File Menu" "the File Menu" "open save import";
+    ExportMenu "export_menu" "Export Menu" "the Export Menu" "midi stems wav";
+    ClipMenu "clip_menu" "Clip Menu" "the Clip Menu" "clip name start length";
+    ToolsMenu "tools_menu" "Tools Menu" "the Tools Menu" "quantize humanize strum arpeggio transpose rhythm accent echo harmonize chain";
+    Speakers "speakers" "Speakers and Metering" "the volume menu" "master volume loudness mono stereo monitor";
+    SongKey "song_key" "Song Key" "the song's key" "scale minor major";
+    TimeSignature "time_signature" "Time Signature" "the time signature" "meter 4/4 3/4";
     Effects "effects" "Effects" "the track's effects" "eq compressor gate limiter reverb delay";
-    MasterEffects "master_effects" "Master effects" "the master effects" "mastering loudness limiter";
+    MasterEffects "master_effects" "Master Effects" "the master effects" "mastering loudness limiter";
     Instrument "instrument" "Instrument" "the track's instrument" "synth sound sampler tone";
-    Plugins "plugins" "VST 3 plug-ins" "the track's plug-ins" "vst inserts";
-    Find "find" "Find and replace" "Find and replace" "search clip bar jump";
+    Plugins "plugins" "VST 3 Plug-ins" "the track's plug-ins" "vst inserts";
+    Find "find" "Find and Replace" "Find and Replace" "search clip bar jump";
     History "history" "History" "the history" "versions checkpoints log undo";
     Projects "projects" "Projects" "Projects" "songs open recent cloud share playlists listen";
-    Export "export" "Export audio" "Export" "render bounce mp3 wav flac";
-    SheetMusic "sheet_music" "Sheet music" "the sheet music" "score notation tab chords print";
+    Export "export" "Export Audio" "Export" "render bounce mp3 wav flac";
+    SheetMusic "sheet_music" "Sheet Music" "the sheet music" "score notation tab chords print";
     Teleprompter "teleprompter" "Teleprompter" "the teleprompter" "prompter lyrics karaoke";
-    RecordAudio "recording" "Record audio" "the recorder" "microphone take input";
+    RecordAudio "recording" "Record Audio" "the recorder" "microphone take input";
     RecordMidi "record_midi" "Record MIDI" "the MIDI recorder" "keyboard notes take";
-    Actions "actions" "Find any action" "Find any action" "command palette search";
-    ControlSounds "control_sounds" "Control sounds" "Control sounds" "click feedback";
+    Actions "actions" "Find Any Action" "Find Any Action" "command palette search";
+    ControlSounds "control_sounds" "Control Sounds" "Control Sounds" "click feedback";
     Credits "credits" "Credits" "Credits" "version licenses";
     General "settings" "Settings · General" "Settings, General" "preferences options workspace";
     AudioMidi "settings_audio" "Settings · Audio & MIDI" "Settings, Audio & MIDI" "device output input latency buffer keyboard controller";
@@ -61,8 +61,8 @@ places! {
     Behavior "settings_producer" "Settings · Behavior" "Settings, Behavior" "producer listen web wishes";
     Providers "settings_providers" "Settings · Providers" "Settings, Providers" "sign in account claude codex chatgpt gemini login opencode grok muse";
     Usage "settings_usage" "Settings · Usage" "Settings, Usage" "limits tokens plan";
-    Files "settings_files" "Settings · Files & sharing" "Settings, Files & sharing" "folder backup github phone";
-    About "settings_about" "Settings · Updates & about" "Settings, Updates & about" "version update tour";
+    Files "settings_files" "Settings · Files & Sharing" "Settings, Files & Sharing" "folder backup github phone";
+    About "settings_about" "Settings · Updates & About" "Settings, Updates & About" "version update tour";
 }
 impl Place {
     pub fn named(name: &str) -> Option<Self> {
@@ -785,7 +785,7 @@ mod tests {
         for &p in Place::ALL {
             assert_eq!(Place::named(p.name()), Some(p));
         }
-        assert_eq!(Place::named("Piano roll"), Some(Place::PianoRoll));
+        assert_eq!(Place::named("Piano Roll"), Some(Place::PianoRoll));
         assert_eq!(Place::named("settings-providers"), Some(Place::Providers));
         assert!(Place::Credits.window() && !Place::Mixer.window());
         assert!(Place::SongKey.menu() && !Place::Effects.menu());

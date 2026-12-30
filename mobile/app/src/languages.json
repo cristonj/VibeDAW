@@ -88,6 +88,7 @@
   "Privacy": {"es":"Privacidad","zh-Hans":"隐私"},
   "Icon Credits": {"es":"Créditos de los iconos","zh-Hans":"图标来源"},
   "Exit Demo": {"es":"Salir de la demo","zh-Hans":"退出演示"},
+  "Unlinking removes this device’s downloads, playlists and unsent drafts. Projects on the computer stay in place.": {"es":"Al desvincular se eliminan las descargas, las listas y los borradores sin enviar de este dispositivo. Los proyectos del equipo se conservan.","zh-Hans":"取消配对会删除此设备上的下载内容、播放列表和未发送的草稿。电脑上的项目会保留。"},
   "Unlink This Device": {"es":"Desvincular dispositivo","zh-Hans":"取消配对"},
   "Computer Offline": {"es":"Equipo sin conexión","zh-Hans":"电脑离线"},
   "Device Unlinked": {"es":"Dispositivo desvinculado","zh-Hans":"配对已解除"},
