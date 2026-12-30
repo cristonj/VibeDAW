@@ -1,8 +1,11 @@
 // Welcome, list rows and header menu adapted from T3 Code mobile. See THIRD_PARTY.md.
+import { LanguagePicker, useLanguage } from "./Language";
+import { onReturn } from "./lifecycle";
 import { Usage } from "./Usage";
 import React, { useEffect, useState, useCallback } from "react";
 import {
   Linking,
+  Platform,
   Pressable,
   RefreshControl,
   FlatList,
@@ -80,14 +83,22 @@ const PRIVACY =
   "https://github.com/cristonj/VibeDAW/blob/main/docs/guide.md#privacy-and-provider-terms";
 const Stack = createNativeStackNavigator<Routes>();
 function Pair({ done }: { done: () => void }) {
+  const { t } = useLanguage();
   const [code, set] = useState(""),
     [scan, show] = useState(false),
     [permission, request] = useCameraPermissions(),
     [error, fail] = useState(""),
     [busy, wait] = useState(false);
   const lock = React.useRef(false);
+  const scanner = Platform.OS !== "web" || "BarcodeDetector" in globalThis;
   async function submit(value: string) {
-    if (lock.current || !value.startsWith("vibe1-")) return;
+    if (lock.current) return;
+    value = value.trim();
+    if (!value.startsWith("vibe1-")) {
+      show(false);
+      fail(t("Use the Vibe pairing code from Projects → Connect."));
+      return;
+    }
     lock.current = true;
     wait(true);
     show(false);
@@ -121,15 +132,13 @@ function Pair({ done }: { done: () => void }) {
             </View>
           )}
           <Txt accessibilityRole="header" role="display" weight="bold">
-            Pair with Vibe
+            {t("Pair with Vibe")}
           </Txt>
           <Txt
             color={c.muted}
             style={{ textAlign: "center", marginTop: 12, maxWidth: 310 }}
           >
-            On your computer, open Projects, then Connect. Turn on Host on this
-            computer and choose Pair a device. A paired phone can read and edit
-            every project in that library.
+            {t("On your computer, open Projects, then Connect. Turn on Host on this computer and choose Pair a device. A paired device can read and edit every project in that library.")}
           </Txt>
         </View>
         {scan && (
@@ -139,20 +148,20 @@ function Pair({ done }: { done: () => void }) {
             onBarcodeScanned={({ data }) => submit(data)}
           />
         )}
-        <Button
+        {scanner && <Button
           full
           light={!scan}
           icon={IconQrcode}
-          label={scan ? "Close scanner" : "Scan QR code"}
+          label={scan ? t("Close Scanner") : t("Scan QR Code")}
           on={async () => {
             if (scan) return show(false);
             fail("");
             if (permission?.granted || (await request()).granted) show(true);
-            else fail("Allow camera access in Settings or paste a code.");
+            else fail(t("Allow camera access in Settings or paste a code."));
           }}
-        />
+        />}
         <TextInput
-          accessibilityLabel="Pairing code"
+          accessibilityLabel={t("Pairing code")}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardAppearance="dark"
@@ -168,7 +177,7 @@ function Pair({ done }: { done: () => void }) {
             fontSize: type.body.fontSize,
             color: c.foreground,
           }}
-          placeholder="Or paste the pairing code"
+          placeholder={t("Or paste the pairing code")}
           placeholderTextColor={c.muted}
           value={code}
           onChangeText={set}
@@ -176,7 +185,7 @@ function Pair({ done }: { done: () => void }) {
         />
         <Button
           full
-          label="Pair"
+          label={t("Pair")}
           loading={busy}
           disabled={!code.trim().startsWith("vibe1-")}
           on={() => submit(code.trim())}
@@ -200,14 +209,16 @@ function Pair({ done }: { done: () => void }) {
             color={c.muted}
             style={{ textDecorationLine: "underline" }}
           >
-            Try the demo
+            {t("Try the demo")}
           </Txt>
         </Pressable>
+        <LanguagePicker />
       </ScrollView>
     </SafeAreaView>
   );
 }
 function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
+  const { t } = useLanguage();
   const { play, close } = useLibraryPlayer();
   const [settings, openSettings] = useState(false);
   const [query, search] = useState(""),
@@ -300,11 +311,25 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
   useFocusEffect(
     useCallback(() => {
       void load();
+      const stop = onReturn(load);
       return () => {
+        stop();
         generation.current++;
       };
     }, [load]),
   );
+  const revoked = /device unlinked|pair again/i.test(error);
+  async function leave() {
+    try {
+      close();
+      const real = !demo;
+      await unlink();
+      if (real) forgetPlaylists();
+      reset();
+    } catch (e) {
+      fail(explain(e));
+    }
+  }
   const usage = supports("usage"),
     manage = supports("songs");
   const names = React.useMemo(
@@ -319,7 +344,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
             actions={[
               {
                 id: "match-loudness",
-                title: "Match loudness",
+                title: t("Match Loudness"),
                 disabled: !canMatch,
                 detail: !canMatch
                   ? "Requires desktop Vibe 0.14 or later"
@@ -334,7 +359,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 ? [
                     {
                       id: "usage",
-                      title: "Settings",
+                      title: t("Settings"),
                       detail: "Cue usage",
                       icon: icons.Settings,
                       on: () => openSettings(true),
@@ -343,7 +368,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 : []),
               {
                 id: "privacy",
-                title: "Privacy",
+                title: t("Privacy"),
                 icon: IconExternalLink,
                 on: () => {
                   Linking.openURL(PRIVACY).catch((e) => fail(explain(e)));
@@ -351,7 +376,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
               },
               {
                 id: "icons",
-                title: "Icon credits",
+                title: t("Icon Credits"),
                 icon: IconExternalLink,
                 on: () => {
                   Linking.openURL(
@@ -361,27 +386,17 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
               },
               {
                 id: "leave",
-                title: demo ? "Exit demo" : "Unlink this phone",
+                title: demo ? t("Exit Demo") : t("Unlink This Device"),
                 icon: demo ? IconLogout : IconUnlink,
                 danger: true,
-                on: async () => {
-                  try {
-                    close();
-                    const real = !demo;
-                    await unlink();
-                    if (real) forgetPlaylists();
-                    reset();
-                  } catch (e) {
-                    fail(explain(e));
-                  }
-                },
+                on: leave,
               },
             ]}
           >
             {(open) => (
               <IconButton
                 icon={icons.Ellipsis}
-                label="Song menu"
+                label="Song Menu"
                 size={36}
                 on={open}
               />
@@ -389,13 +404,14 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
           </Menu>
         ),
       }),
-    [navigation, reset, usage, close, canMatch, matchLoudness, toggleMatchLoudness],
+    [t, navigation, reset, usage, close, canMatch, matchLoudness, toggleMatchLoudness],
   );
   return (
     <>
       {settings && <Usage close={() => openSettings(false)} />}
       <FlatList
         data={results}
+        ListFooterComponent={<LanguagePicker />}
         keyExtractor={(item) => item.id}
         automaticallyAdjustKeyboardInsets
         keyboardShouldPersistTaps="handled"
@@ -426,10 +442,10 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 color={c.muted}
                 style={{ paddingHorizontal: 20, paddingBottom: 6 }}
               >
-                Demo library
+                {t("Demo Library")}
               </Txt>
             )}
-            <Search value={query} change={search} label="Search songs">
+            <Search value={query} change={search} label={t("Search songs")}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={byName ? "Sort by newest" : "Sort by name"}
@@ -441,7 +457,7 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
                 onPress={() => sort(!byName)}
               >
                 <Txt role="footnote" weight="medium">
-                  {byName ? "A–Z" : "Recent"}
+                  {byName ? "A–Z" : t("Recent")}
                 </Txt>
               </Pressable>
             </Search>
@@ -517,28 +533,28 @@ function Songs({ navigation, reset }: Screen<"Songs"> & { reset: () => void }) {
               >
                 <View style={s.fill}>
                   <Txt role="footnote" weight="medium">
-                    Computer offline
+                    {t("Computer Offline")}
                   </Txt>
                   <Txt role="caption" color={c.muted} numberOfLines={2}>
                     Saved songs stay playable. {error}
                   </Txt>
                 </View>
-                <Button compact light label="Retry" on={load} />
+                <Button compact light label={revoked ? t("Pair Again") : t("Retry")} on={revoked ? leave : load} />
               </View>
             )}
             {error && !downloads.length ? (
-              <EmptyState title="Open Vibe on that computer" detail={error}>
-                <Button light label="Retry" on={load} />
+              <EmptyState title={revoked ? t("Device Unlinked") : t("Open Vibe on That Computer")} detail={error}>
+                <Button light label={revoked ? t("Pair Again") : t("Retry")} on={revoked ? leave : load} />
               </EmptyState>
             ) : !busy && !catalog.length ? (
               <EmptyState
-                title="No songs yet"
-                detail="Create a song here or save a project on your computer."
+                title={t("No Songs Yet")}
+                detail={t("Create a song here or save a project on your computer.")}
               />
             ) : !busy && !results.length ? (
               <EmptyState
-                title="No matching songs"
-                detail="Try another name."
+                title={t("No Matching Songs")}
+                detail={t("Try another name.")}
               />
             ) : null}
           </>
@@ -664,6 +680,7 @@ export default function App() {
   const [loaded, fontError] = useFonts({
     [font.regular]: require("@expo-google-fonts/dm-sans/400Regular/DMSans_400Regular.ttf"),
     [font.medium]: require("@expo-google-fonts/dm-sans/500Medium/DMSans_500Medium.ttf"),
+    [font.heading]: require("@expo-google-fonts/dm-sans/800ExtraBold/DMSans_800ExtraBold.ttf"),
     [font.bold]: require("@expo-google-fonts/dm-sans/700Bold/DMSans_700Bold.ttf"),
   });
   const [attempt, retry] = useState(0);
@@ -751,7 +768,7 @@ export default function App() {
                   headerShadowVisible: false,
                   headerStyle: { backgroundColor: c.screen },
                   headerTintColor: c.foreground,
-                  headerTitleStyle: { fontFamily: font.bold, fontSize: 18 },
+                  headerTitleStyle: { fontFamily: font.heading, fontSize: 20 },
                   headerBackButtonDisplayMode: "minimal",
                 }}
               >

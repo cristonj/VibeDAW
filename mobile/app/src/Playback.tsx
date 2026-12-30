@@ -184,7 +184,7 @@ export function MiniPlayer({
             accessibilityRole="button"
             accessibilityLabel={
               item
-                ? "Now playing, " + song.name
+                ? "Now Playing, " + song.name
                 : "Open " + (song.name || "Untitled")
             }
             onPress={() => (item ? show(true) : onOpen(editor.song!))}

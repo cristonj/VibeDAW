@@ -1,4 +1,5 @@
 import { Platform, Settings } from "react-native";
+import { storage } from "./storage";
 import * as native from "../modules/vibe-connect/src";
 import { demoCall, type RequestData } from "./demo";
 const forced = !native.available || process.env.EXPO_PUBLIC_VIBE_DEMO === "1";
@@ -6,8 +7,30 @@ export let demo =
   forced || Boolean(Platform.OS === "ios" && Settings.get("vibeDemo"));
 let paired = true;
 let capabilities: string[] = [];
+let host: string | null = null;
+let discovered = false;
 export function advertised(values?: string[]) {
   capabilities = values ?? [];
+  discovered = true;
+  if (!demo && host)
+    storage("vibeCapabilities", JSON.stringify({ host, capabilities }));
+}
+export async function discover() {
+  if (demo || discovered) return;
+  const before = host;
+  const reply = await native.call<{ capabilities?: string[] }>({ type: "list" });
+  if (host === before && !demo) advertised(reply.capabilities);
+}
+export async function resume() {
+  if (demo) return;
+  discovered = false;
+  await native.call({ type: "core.resume" }).catch(() => {});
+}
+function clearSession() {
+  host = null;
+  discovered = false;
+  capabilities = [];
+  recent.clear();
 }
 export function supports(
   feature:
@@ -56,24 +79,37 @@ export async function diskSong(id: string) {
 }
 export function setDemo(on: boolean) {
   if (Platform.OS === "ios") Settings.set({ vibeDemo: on });
-  advertised();
-  recent.clear();
+  clearSession();
   demo = forced || on;
   paired = on;
 }
-export const status = async () => (demo ? { paired } : native.status());
+export async function status() {
+  if (demo) return { paired };
+  const result = await native.status();
+  host = result.host;
+  try {
+    const saved = JSON.parse(storage("vibeCapabilities") ?? "null");
+    if (host && saved?.host === host && Array.isArray(saved.capabilities))
+      capabilities = saved.capabilities;
+  } catch {}
+  return result;
+}
 export const pair = async (code: string) => {
-  advertised();
-  recent.clear();
+  clearSession();
   if (forced) setDemo(true);
-  else await native.pair(code);
+  else {
+    await native.pair(code.trim());
+    await status();
+  }
 };
 export const unlink = async () => {
-  advertised();
-  recent.clear();
-  forget();
   if (demo) setDemo(false);
-  else await native.unlink();
+  else {
+    await native.unlink();
+    storage("vibeCapabilities", "");
+  }
+  clearSession();
+  forget();
 };
 const wantsAudio = (type: string) =>
   type === "preview" || type === "snippet" || type === "core.keep";

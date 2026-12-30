@@ -1,3 +1,4 @@
+import { storage } from "../storage";
 import { barBeat, beatTime, type Clock } from "../motion";
 import React, { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Text, View, Pressable } from "react-native";
@@ -32,12 +33,20 @@ function ScoreScreen({
   clock: Clock;
 }) {
   const [options, configure] = useState<ReadingRequest>({});
-  const [dark, theme] = useState(true);
-  const [follow, auto] = useState(true);
+  const [dark, theme] = useState(() => storage("vibeScoreDark") !== "0");
+  const [follow, auto] = useState(() => storage("vibeScoreFollow") !== "0");
   const [settings, open] = useState(false);
   const advanced = supports("reading");
   const [chords, toggle] = useState(false);
-  const [zoom, setZoom] = useState(100);
+  const [zoom, setZoom] = useState(() => {
+    const saved = Number(storage("vibeScoreZoom"));
+    return Number.isFinite(saved) && saved >= 25 && saved <= 200 ? saved : 100;
+  });
+  useEffect(() => {
+    storage("vibeScoreZoom", String(zoom));
+    storage("vibeScoreFollow", follow ? "1" : "0");
+    storage("vibeScoreDark", dark ? "1" : "0");
+  }, [zoom, dark, follow]);
   const [selected, select] = useState<number[] | null>(null),
     [score, set] = useState<ScoreResult>(),
     [busy, wait] = useState(true),

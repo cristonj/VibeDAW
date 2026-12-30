@@ -163,7 +163,7 @@ function Notes({
     <View style={card}>
       <View style={s.row}>
         <Txt role="label" weight="bold" style={s.fill}>
-          {score ? "Sheet music" : "Piano roll"}
+          {score ? "Sheet Music" : "Piano Roll"}
         </Txt>
         <Pressable
           accessibilityRole="button"
@@ -171,7 +171,7 @@ function Notes({
           onPress={() => show(!score)}
         >
           <Txt role="label" color={color}>
-            {score ? "Piano roll" : "Sheet music"}
+            {score ? "Piano Roll" : "Sheet Music"}
           </Txt>
         </Pressable>
       </View>

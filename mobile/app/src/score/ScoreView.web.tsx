@@ -1,5 +1,4 @@
 import React, { useEffect, useRef, useState } from "react";
-import html from "./osmdHtml";
 import type { ViewerProps } from "./types";
 
 export default function ScoreView({
@@ -43,10 +42,10 @@ export default function ScoreView({
     <>
       {error && <span role="alert">{error}</span>}
       <iframe
-        title="Sheet music"
+        title="Sheet Music"
         ref={frame}
         sandbox="allow-scripts"
-        srcDoc={html}
+        src="/remote/score.html"
         onLoad={() => setReady(true)}
         style={{ width: "100%", height: "100%", border: 0 }}
       />

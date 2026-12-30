@@ -101,14 +101,14 @@ export function Vocal({
   return (
     <>
       <Button
-        label="Write lyrics from vocal"
+        label="Write Lyrics from Vocal"
         icon={icons.Mic}
         on={() => set(true)}
       />
       <Sheet open={open} locked={speech.status === "Saving…"} close={close}>
         <ScrollView contentContainerStyle={{ gap: 14 }}>
           <Txt role="title" weight="bold">
-            Write lyrics from vocal
+            Write Lyrics from Vocal
           </Txt>
           <Txt color={c.muted}>
             {info} Choose an isolated voice. Existing lines stay intact.

@@ -1,3 +1,4 @@
+import { DraftActions } from "./DraftActions";
 import { icons, type Icon } from "./icons";
 import { Key, feel } from "./Hardware";
 import { clipChanged } from "./state";
@@ -9,6 +10,7 @@ import {
   TextInput,
   ScrollView,
   StyleSheet,
+  Modal,
   type GestureResponderEvent,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -114,7 +116,14 @@ export default function Midi({ song, track, clip, save, close }: Props) {
     () => clipChanged(original.current, song, track, clip),
     [song, track, clip],
   );
-  const [edit, setEdit] = useState(() => initial(song, track, clip));
+  const [baseline] = useState(() => initial(song, track, clip));
+  const [edit, setEdit] = useState(baseline);
+  const [asking, ask] = useState(false);
+  function cancel() {
+    if (busy) return;
+    if (name === baseline.name && JSON.stringify(edit) === JSON.stringify(baseline)) close();
+    else ask(true);
+  }
   const { notes, beats, sound, startBeat } = edit;
   const [name, setName] = useState(edit.name);
   const [past, setPast] = useState<MidiEdit[]>([]),
@@ -335,13 +344,14 @@ export default function Midi({ song, track, clip, save, close }: Props) {
     beats > bar &&
     notes.every((n) => n.start + n.duration <= beats - bar + 1e-7);
   return (
+    <Modal visible animationType="slide" onRequestClose={cancel}>
     <SafeAreaView style={{ flex: 1, backgroundColor: c.screen }}>
       <View
         pointerEvents={busy ? "none" : "auto"}
         style={{ flex: 1, gap: 6, paddingHorizontal: 8, paddingVertical: 6 }}
       >
         <View style={s.row}>
-          <Btn label="Cancel" action={close} />
+          <Btn label="Cancel" action={cancel} />
           <TextInput
             accessibilityLabel="Clip name"
             style={[
@@ -362,7 +372,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
           />
           <Btn
             emphasis
-            label={busy ? "Saving…" : conflict ? "Save copy" : "Save"}
+            label={busy ? "Saving…" : conflict ? "Save Copy" : "Save"}
             disabled={
               busy ||
               !!blocked ||
@@ -371,6 +381,17 @@ export default function Midi({ song, track, clip, save, close }: Props) {
             action={submit}
           />
         </View>
+        {asking && (
+          <DraftActions
+            keep={() => ask(false)}
+            discard={close}
+            copy={conflict}
+            save={blocked || (!notes.length && (clip === null || conflict)) ? undefined : () => {
+              ask(false);
+              void submit();
+            }}
+          />
+        )}
         {conflict && (
           <Text style={s.small}>
             The original clip changed. Save a copy on a new track to keep both
@@ -909,6 +930,7 @@ export default function Midi({ song, track, clip, save, close }: Props) {
         )}
       </View>
     </SafeAreaView>
+    </Modal>
   );
 }
 const s = StyleSheet.create({

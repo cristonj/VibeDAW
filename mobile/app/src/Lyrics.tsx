@@ -2,6 +2,7 @@ import { Vocal } from "./Voice";
 import { supports } from "./connect";
 import { lineRamp } from "./lyrics/gradient";
 import { Key, feel, Ink, Drift, Bevel } from "./Hardware";
+import { DraftActions } from "./DraftActions";
 import React, { useEffect, useRef, useState } from "react";
 import {
   Animated,
@@ -74,7 +75,7 @@ const s = StyleSheet.create({
     alignItems: "center",
   },
   label: { color: c.muted, fontFamily: font.medium, fontSize: 14 },
-  title: { color: c.foreground, fontFamily: font.bold, fontSize: 20 },
+  title: { color: c.foreground, fontFamily: font.heading, fontSize: 22 },
   btn: {
     minHeight: 42,
     minWidth: 42,
@@ -634,11 +635,19 @@ export default function Lyrics({
     adding = edit === -1;
   const { copied, copy } = useCopy(fail);
   const original = useRef<Line | undefined>(undefined);
+  const [asking, ask] = useState(false);
+  const baseline = useRef("");
+  function cancel() {
+    if (busy) return;
+    if (JSON.stringify(draft) === baseline.current) select(null);
+    else ask(true);
+  }
   function begin(i: number) {
     original.current = lines[i];
-    set(
-      lines[i] ?? { start: time, end: time + bars * bar, text: "", words: [] },
-    );
+    const line = lines[i] ?? { start: time, end: time + bars * bar, text: "", words: [] };
+    baseline.current = JSON.stringify(line);
+    ask(false);
+    set(line);
     select(i);
     pick(0);
     after(1);
@@ -729,7 +738,7 @@ export default function Lyrics({
     <View style={s.fill}>
       <ScrollView contentContainerStyle={s.body}>
         <View style={s.between}>
-          <Text style={s.title}>
+          <Text accessibilityRole="header" style={s.title}>
             {lines.length} {lines.length === 1 ? "line" : "lines"}
           </Text>
           <View style={s.row}>
@@ -814,9 +823,7 @@ export default function Lyrics({
       )}
       <Modal
         visible={edit !== null}
-        onRequestClose={() => {
-          if (!busy) select(null);
-        }}
+        onRequestClose={cancel}
         animationType="slide"
       >
         <View
@@ -828,8 +835,8 @@ export default function Lyrics({
           }}
         >
           <View style={[s.between, { paddingHorizontal: 12 }]}>
-            <Button label="Cancel" disabled={busy} on={() => select(null)} />
-            <Text style={s.title}>{adding ? "Write" : "Edit lyric"}</Text>
+            <Button label="Cancel" disabled={busy} on={cancel} />
+            <Text accessibilityRole="header" style={s.title}>{adding ? "Write" : "Edit Lyric"}</Text>
             <Button
               label={busy ? "Saving…" : "Save"}
               emphasis
@@ -837,6 +844,16 @@ export default function Lyrics({
               on={() => commit()}
             />
           </View>
+          {asking && (
+            <DraftActions
+              keep={() => ask(false)}
+              discard={() => select(null)}
+              save={busy || !draft.text.trim() || tap !== null ? undefined : () => {
+                ask(false);
+                void commit();
+              }}
+            />
+          )}
           {!!error && (
             <Text style={{ color: c.onDanger, padding: 12 }}>{error}</Text>
           )}

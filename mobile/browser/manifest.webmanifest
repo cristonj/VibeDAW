@@ -1,0 +1,22 @@
+{
+  "name": "Vibe Remote",
+  "short_name": "Vibe",
+  "id": "/remote/",
+  "start_url": "/remote/",
+  "scope": "/remote/",
+  "display": "standalone",
+  "theme_color": "#0b0b0b",
+  "background_color": "#0b0b0b",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "type": "image/png",
+      "sizes": "192x192"
+    },
+    {
+      "src": "icon-512.png",
+      "type": "image/png",
+      "sizes": "512x512"
+    }
+  ]
+}

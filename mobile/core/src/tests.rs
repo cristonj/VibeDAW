@@ -36,6 +36,29 @@ fn files(folder: &Path) -> usize {
 }
 
 #[test]
+fn only_reads_are_retried_after_a_drop() {
+    for op in [
+        "list",
+        "song",
+        "usage",
+        "rack",
+        "speech.status",
+        "producer.thread",
+    ] {
+        assert!(safe_to_retry(op));
+    }
+    for op in [
+        "pair",
+        "song.edit",
+        "song.new",
+        "producer.answer",
+        "unknown",
+    ] {
+        assert!(!safe_to_retry(op));
+    }
+}
+
+#[test]
 fn codes() {
     let host = SecretKey::from_bytes(&[7; 32]).public();
     let raw = [host.as_bytes().as_slice(), &[8; 16]].concat();
@@ -389,6 +412,9 @@ fn local_ffi() {
         json!([first])
     );
     fs::rename(locked, saved).unwrap();
+    assert!(rt.block_on(SESSION.lock()).is_some());
+    assert_eq!(call(json!({"type":"core.resume"}))["type"], "result");
+    assert!(rt.block_on(SESSION.lock()).is_none());
     // An answer that arrives after unlinking belongs to nobody.
     let client = rt.block_on(Client::get(tmp.path(), "preview")).unwrap();
     assert!(rt.block_on(same_pairing(tmp.path(), &client)).is_ok());

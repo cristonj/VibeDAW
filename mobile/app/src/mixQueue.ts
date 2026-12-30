@@ -151,6 +151,10 @@ export function editQueue(host: {
     },
     /** Send one edit after everything before it. */
     run(edit: SongEdit): Promise<void> {
+      // Until a move is confirmed there is no history entry to reverse.
+      // If it fails, Undo would target an unrelated earlier edit.
+      if (pending.size && (edit.kind === "undo" || edit.kind === "redo"))
+        return Promise.reject(new Error("Wait for the mixer to finish saving."));
       const seen = outside;
       void flush();
       return turn(async () => {

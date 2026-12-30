@@ -41,7 +41,7 @@ export function Queue({
   return (
     <Sheet open locked={busy} close={close}>
       <Txt role="title" weight="bold">
-        Up next
+        Up Next
       </Txt>
       <Txt role="footnote" color={c.muted} style={{ marginTop: 4 }}>
         Cue starts these in order when it is free.

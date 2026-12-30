@@ -103,7 +103,7 @@ export function SongMenu({
         id: "offline-keep",
         title,
         detail: matchLoudness
-          ? "Save with Match loudness"
+          ? "Save with Match Loudness"
           : "Save at the original level",
         icon: stale ? icons.Update : icons.Download,
         on: () => void keepSongs([live], null),
@@ -112,7 +112,7 @@ export function SongMenu({
     if (saved && online && stale) {
       actions.push({
         id: "play-saved",
-        title: "Play saved copy",
+        title: "Play Saved Copy",
         detail: formatBytes(saved.bytes),
         icon: IconPlay,
         on: () => onPlaySaved(saved),
@@ -121,7 +121,7 @@ export function SongMenu({
     if (saved && !transfer) {
       actions.push({
         id: "offline-remove",
-        title: "Remove download",
+        title: "Remove Download",
         detail: formatBytes(saved.bytes),
         icon: icons.Trash,
         on: () => removeSongs([id], null),
@@ -170,7 +170,7 @@ export function SongMenu({
       </Menu>
       {mode === "rename" && (
         <NameSheet
-          title="Rename song"
+          title="Rename Song"
           label="Song name"
           value={live.name}
           action="Rename"
@@ -189,7 +189,7 @@ export function SongMenu({
       )}
       {mode === "copy" && (
         <NameSheet
-          title="Duplicate song"
+          title="Duplicate Song"
           label="Name of the copy"
           value={copyName(live.name, names)}
           action="Duplicate"

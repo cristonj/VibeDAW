@@ -23,7 +23,7 @@ import { c, tabular } from "./theme";
 import { Playhead } from "./Playhead";
 import { useIsFocused } from "@react-navigation/native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { call, supports } from "./connect";
+import { call, cachedSong, remember, supports } from "./connect";
 import { appendSnippet, mergeThread, openingText } from "./drafts";
 import * as drafts from "./savedDrafts";
 import { feel } from "./Hardware";
@@ -41,7 +41,7 @@ import {
   s,
   type Screen,
 } from "./ui";
-import { poll, type Thread } from "./state";
+import { poll, type Song, type Thread } from "./state";
 import { ProducerTools, type Choice } from "./ProducerTools";
 export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
   const { id, thread, song } = route.params;
@@ -57,6 +57,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
     }),
     [id, thread, navigation, route.params],
   );
+  const [recheck, refresh] = useState(1);
   const focused = useIsFocused(),
     insets = useSafeAreaInsets();
   const [active, setActive] = useState(AppState.currentState !== "background"),
@@ -121,7 +122,10 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
         });
         if (!alive) return;
         const next = result.thread;
-        if (previous.current?.busy && !next.busy) feel("success");
+        if (previous.current?.busy && !next.busy) {
+          feel("success");
+          refresh((value) => value + 1);
+        }
         previous.current = next;
         set((old) => mergeThread(old, next));
         offline("");
@@ -223,7 +227,7 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
       keyboardVerticalOffset={insets.top + 44}
     >
       <View style={s.fill}>
-        <ThreadPlayback id={id} insert={insertContext} jump={context.jump} />
+        <ThreadPlayback id={id} recheck={focused && active ? recheck : 0} insert={insertContext} jump={context.jump} />
         <ScrollView
           ref={scroll}
           style={s.fill}
@@ -413,18 +417,44 @@ export default function ThreadScreen({ route, navigation }: Screen<"Thread">) {
 
 /** Isolated playback bar so playhead ticks do not re-render the thread feed or composer. */
 const ThreadPlayback = React.memo(function ThreadPlayback({
+  recheck,
   id,
   insert,
   jump,
 }: {
   id: string;
+  recheck: number;
   insert: (snippet: string) => void;
   jump: (track: number) => void;
 }) {
   const playback = usePlayback();
   const activeSong =
     playback.song && playback.song.id === id ? playback.song : null;
+  const { bind } = playback;
+  const revision = activeSong?.revision;
+  const [mixError, failMix] = useState("");
+  const [retry, again] = useState(0);
+  useEffect(() => {
+    if (!recheck || !revision) return;
+    let current = true;
+    failMix("");
+    call<{ song?: Song }>({ type: "song", id, knownRevision: revision })
+      .then(({ song }) => {
+        if (!current || !song || song.id !== id || song.revision === revision) return;
+        const known = cachedSong(id);
+        if (known && known.revision !== revision && known.revision !== song.revision) return;
+        remember(song);
+        bind(song, true);
+      })
+      .catch((e) => { if (current) failMix(explain(e)); });
+    return () => { current = false; };
+  }, [id, recheck, revision, bind, retry]);
   if (!activeSong) return null;
+  if (mixError) return (
+    <Pressable accessibilityRole="button" onPress={() => again((value) => value + 1)}>
+      <Notice message={mixError + " Tap to refresh the mix."} />
+    </Pressable>
+  );
   const pos = musicalPosition(activeSong, playback.time);
   return (
     <View

@@ -599,7 +599,7 @@ export default function Takes({ song, busy, save }: Props) {
               </ScrollView>
               {naming && (
                 <NameSheet
-                  title="Name this take"
+                  title="Name This Take"
                   label="Take name"
                   value={naming.name}
                   action="Save"

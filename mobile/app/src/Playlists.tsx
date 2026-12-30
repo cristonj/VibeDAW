@@ -22,6 +22,7 @@ import {
   type PlaylistOffline,
   type PlayOptions,
 } from "./offlineLibrary";
+import { useLanguage } from "./Language";
 import * as model from "./playlistModel";
 import type { Playlist } from "./playlistModel";
 import type { Item } from "./state";
@@ -174,6 +175,7 @@ export function Playlists({
   playOpts: PlayOptions;
   offline: Downloads;
 }) {
+  const { t } = useLanguage();
   const { online, matchLoudness } = playOpts;
   const { transfer, offlineError, keepSongs, removeSongs } = offline;
   const mode = demo;
@@ -267,17 +269,17 @@ export function Playlists({
 
   return (
     <View style={st.bar}>
-      {barKey(IconPlay, "Play all", "Play all songs", () => launch(barItems, 0), {
+      {barKey(IconPlay, t("Play All"), t("Play all songs"), () => launch(barItems, 0), {
         emphasis: barItems.length > 0,
         disabled: !barItems.length,
       })}
-      {barKey(IconShuffle, "Shuffle", "Shuffle all songs", () => launch(model.shuffleItems(barItems), 0), {
+      {barKey(IconShuffle, t("Shuffle"), t("Shuffle all songs"), () => launch(model.shuffleItems(barItems), 0), {
         disabled: !barItems.length,
       })}
       {barKey(
         icons.Layers,
-        !narrow && lists.length ? `Playlists (${lists.length})` : "Playlists",
-        "Open playlists",
+        !narrow && lists.length ? `${t("Playlists")} (${lists.length})` : t("Playlists"),
+        t("Open playlists"),
         () => setView({ kind: "list" }),
         { flex: 1.2 },
       )}
@@ -286,7 +288,7 @@ export function Playlists({
         {kind === "list" && (
           <View style={st.body}>
             <Head
-              title="Playlists"
+              title={t("Playlists")}
               detail={
                 mode
                   ? "Demo playlists stay separate from your paired library."
@@ -298,7 +300,7 @@ export function Playlists({
                     compact
                     icon={icons.Plus}
                     label="New"
-                    hint="New playlist"
+                    hint="New Playlist"
                     on={() => openName("create")}
                   />
                   <IconButton icon={IconX} label="Close playlists" glyph={20} on={close} />
@@ -308,10 +310,10 @@ export function Playlists({
             <ScrollView style={scrollBox} keyboardShouldPersistTaps="handled">
               {!lists.length ? (
                 <EmptyState
-                  title="No playlists yet"
+                  title="No Playlists Yet"
                   detail="Group songs from your computer into private listening lists on this phone."
                 >
-                  <Button light icon={icons.Plus} label="Create playlist" on={() => openName("create")} />
+                  <Button light icon={icons.Plus} label="Create Playlist" on={() => openName("create")} />
                 </EmptyState>
               ) : (
                 lists.map((p, i) => {
@@ -412,8 +414,8 @@ export function Playlists({
             <View style={[s.row, { gap: 4 }]}>
               <FlexBtn
                 icon={icons.Plus}
-                label="Add songs"
-                hint={`Add songs to ${active.name}`}
+                label="Add Songs"
+                hint={`Add Songs to ${active.name}`}
                 on={() => openPick(active.id)}
               />
               <IconButton
@@ -530,14 +532,14 @@ export function Playlists({
             <ScrollView style={scrollBox} keyboardShouldPersistTaps="handled">
               {!resolved.rows.length ? (
                 <EmptyState
-                  title="This playlist is empty"
+                  title="This Playlist Is Empty"
                   detail="Add songs from your paired library to start listening."
                 >
                   <Button
                     light
                     icon={icons.Plus}
-                    label="Add songs"
-                    hint={`Add songs to ${active.name}`}
+                    label="Add Songs"
+                    hint={`Add Songs to ${active.name}`}
                     on={() => openPick(active.id)}
                   />
                 </EmptyState>
@@ -613,7 +615,7 @@ export function Playlists({
         {kind === "pick" && active && included && (
           <View style={st.body}>
             <Head
-              title="Add songs"
+              title="Add Songs"
               detail={`${active.name} · ${countLabel(active.entries.length)}`}
               back={`Back to ${active.name}`}
               onBack={() => setView({ kind: "detail", id: active.id })}
@@ -635,11 +637,11 @@ export function Playlists({
             <ScrollView style={scrollBox} keyboardShouldPersistTaps="handled">
               {!items.length ? (
                 <EmptyState
-                  title="No songs available"
+                  title="No Songs Available"
                   detail="Save a song on your computer to add it to this playlist."
                 />
               ) : !filtered.length ? (
-                <EmptyState title="No matching songs" detail="Try another search term." />
+                <EmptyState title="No Matching Songs" detail="Try another search term." />
               ) : (
                 filtered.map((item, i) => {
                   const has = included.has(item.id);
@@ -675,7 +677,7 @@ export function Playlists({
         {(kind === "create" || kind === "rename") && (
           <View style={{ gap: 12 }}>
             <Head
-              title={kind === "create" ? "New playlist" : "Rename playlist"}
+              title={kind === "create" ? "New Playlist" : "Rename Playlist"}
               back={kind === "create" ? "Back to playlists" : "Back to playlist"}
               onBack={() =>
                 setView(kind === "rename" && active ? { kind: "detail", id: active.id } : { kind: "list" })
@@ -701,7 +703,7 @@ export function Playlists({
               light
               full
               label={kind === "create" ? "Create" : "Rename"}
-              hint={kind === "create" ? "Create playlist" : "Save playlist name"}
+              hint={kind === "create" ? "Create Playlist" : "Save playlist name"}
               disabled={!name.trim()}
               on={submitName}
             />

@@ -31,8 +31,19 @@ pub async fn exchange(
     body: &[u8],
     progress: Option<&AtomicUsize>,
 ) -> Result<Value> {
+    exchange_tracking(conn, body, progress, &mut false).await
+}
+
+/// Before opening the stream no request bytes can have reached the host.
+pub async fn exchange_tracking(
+    conn: &Connection,
+    body: &[u8],
+    progress: Option<&AtomicUsize>,
+    started: &mut bool,
+) -> Result<Value> {
     ensure!(body.len() <= LIMIT, "Request too large.");
     let (mut tx, mut rx) = conn.open_bi().await.context(OFFLINE)?;
+    *started = true;
     tx.write_all(body).await.context(OFFLINE)?;
     tx.finish().context(OFFLINE)?;
     let mut bytes = Vec::new();
